@@ -1,3 +1,4 @@
+
 package app.patches.pairip.sjshb57
 
 import app.morphe.patcher.patch.classDefByOrNull
@@ -39,8 +40,8 @@ import java.util.logging.Logger
 
 private val logger = Logger.getLogger("InlineCallWrappers")
 
-/** 转发桩的方法名后缀，$无序英文或数字 */
-private val WRAPPER_NAME = Regex("""\$\d+$""")
+/** 兼容数字及字母数字混合后缀，如 $001 / $Dx1Pmxsp。 */
+private val WRAPPER_NAME = Regex("""\$[A-Za-z0-9]+$""")
 
 private val INVOKE_OPCODES = setOf(
     Opcode.INVOKE_VIRTUAL, Opcode.INVOKE_VIRTUAL_RANGE,
@@ -74,7 +75,7 @@ private class ParsedWrapper(val realOpcode: Opcode, val realTarget: MethodRefere
 
 /** 解析一个候选桩方法引用，纯转发才返回结果，否则 null */
 private fun parseWrapper(ref: MethodReference): ParsedWrapper? {
-    val classDef = classDefByOrNull(ref.definingClass) ?: return null // 不在本 app
+    val classDef = classDefByOrNull(ref.definingClass) ?: return null
     val method = classDef.methods.firstOrNull { m ->
         m.name == ref.name &&
                 m.returnType == ref.returnType &&
@@ -116,7 +117,7 @@ private fun buildInlined(callSite: Instruction, parsed: ParsedWrapper): BuilderI
 @Suppress("unused")
 val inlineCallWrappersPatch = patch(
     name = "Inline pairip call wrappers",
-    description = "Inlines pairip's static call-wrapper stubs ($<number>) back into their call sites and removes the stubs.",
+    description = "Inlines Pairip's static call-wrapper stubs with numeric or alphanumeric suffixes and removes the stubs.",
     default = false,
 ) {
     dependsOn(restoreExtractedMethodsPatch)
