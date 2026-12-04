@@ -1,48 +1,65 @@
-## [1.12.2](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.1...v1.12.2) (2026-12-07)
-
-### 🔧 Improvements
-
-* 优化代码 ([e56e816](https://github.com/sjshb57/Pairip-Patches/commit/e56e816a1e6befe5e8e4900bf88616ebfac51cd8))
-
-## [1.12.1](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.0...v1.12.1) (2026-12-07)
-
-### 🐛 Bug Fixes
-
-* restore v1.12.0 bundle metadata ([8dcd132](https://github.com/sjshb57/Pairip-Patches/commit/8dcd13293c66c099169c4734b2b2db82e845ed14))
-
-## [1.12.0](https://github.com/sjshb57/Pairip-Patches/compare/v1.11.6...v1.12.0) (2026-12-05)
-
-v1.12.0
+## [1.12.2](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.0...v1.12.2) (2026-12-07)
 
 ✨ New Features
 
-- Add Pairip resource cleanup to remove virtualization assets and "splits0.xml".
-- Integrate resource cleanup into the Remove Pairip Protection patch.
+* Expose all six patches in Morphe Manager.
+* Allow "Fix pairip manifest" and "Remove pairip resources" to be selected independently.
+
+🐛 Bug Fixes
+
+* Support alphanumeric call-wrapper suffixes used by newer Pairip versions while maintaining compatibility with older numeric suffixes.
 
 🔧 Improvements
 
-- Add string restoration support for "com.aantik.vmrunnerlogger.Object".
-- Improve Pairip invocation and field-reference cleanup.
-- Add safe default-value handling when removing Pairip method calls.
-- Verify external references before removing Pairip classes and string holders.
-- Migrate patches to the generic Patcher API.
-- Replace internal class-map manipulation with the official "removeClasses()" API.
-- Update Morphe Patcher to "2.9.0-dev.1".
-- Update Gradle and build dependencies.
-- Improve patch metadata generation and README generation.
-- Add Android API compatibility checks.
+* Refactor patch dependencies to resolve the original Application before removing Pairip classes.
+* Move Application resolution into a dedicated dependency patch.
+* Simplify external reference checking in "RemovePairipPatch".
+* Improve patch names and descriptions.
+* Clean up redundant source code comments and formatting.
 
 📚 Documentation
 
-- Update Pairip restoration documentation and README warnings.
-- Add the generated "PATCHES.md" reference.
-- Improve patch descriptions and metadata presentation.
+* Update README and PATCHES.md to reflect all six available patches.
+* Improve patch usage instructions and dependency explanations.
 
 ⚙️ CI & Maintenance
 
-- Add automated issue triage.
-- Improve issue filtering and closed-issue rechecks.
-- Update GitHub Actions workflows and project dependencies.
+* Include "refactor" commits in automatically generated changelogs.
+
+## [1.12.0](https://github.com/sjshb57/Pairip-Patches/compare/v1.11.6...v1.12.0) (2026-12-05)
+
+### ✨ New Features
+
+* Add Pairip resource cleanup to remove IAP virtualization assets and "res/xml/splits0.xml".
+* Add string restoration support for newer Pairip variants using "com.aantik.vmrunnerlogger.Object".
+* Add cleanup support for the "com.aantik.vmrunnerlogger" package.
+
+### 🔧 Improvements
+
+* Improve Pairip string restoration and string-holder identification.
+* Use "const-string/jumbo" when restoring string references.
+* Improve Pairip method invocation and field-reference cleanup.
+* Preserve register validity by assigning appropriate default values when removing Pairip calls and field accesses.
+* Verify external references before removing Pairip classes, restoration classes, and string holders.
+* Integrate resource cleanup into the Remove Pairip Protection patch.
+* Migrate patches to the generic Patcher API.
+* Replace internal class-map manipulation with the official "removeClasses()" API.
+* Update Morphe Patcher to "2.9.0-dev.1".
+* Update Gradle and build dependencies.
+* Improve patch metadata and README generation.
+* Add Android API compatibility checks.
+
+### 📚 Documentation
+
+* Update Pairip restoration documentation and README warnings.
+* Add the generated "PATCHES.md" reference.
+* Improve patch descriptions and metadata presentation.
+
+### ⚙️ CI & Maintenance
+
+* Add automated issue triage.
+* Improve issue filtering and closed-issue rechecks.
+* Update GitHub Actions workflows and project dependencies.
 
 ## [1.11.6](https://github.com/sjshb57/Pairip-Patches/compare/v1.11.5...v1.11.6) (2026-11-25)
 

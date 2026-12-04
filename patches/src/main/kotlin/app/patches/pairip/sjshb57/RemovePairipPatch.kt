@@ -444,7 +444,7 @@ val removePairipPatch = patch(
                 !isReferencedOutside(
                     it,
                     removedRestoreSources + dedicatedHolders,
-                    includePairipClasses = !canRemovePairip,
+                    includePairipClasses = false,
                 )
             }
         } else {
