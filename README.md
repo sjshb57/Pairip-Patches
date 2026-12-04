@@ -16,7 +16,7 @@
 
 这是一套基于 **Morphe Patcher** 的纯字节码补丁,专注于**还原被 pairip 加固或代码抽离的 Android 应用**。
 
-所有补丁在打包阶段直接操作 DEX 字节码,**无需 root、无需 Termux、无需运行任何脚本**——只要把补丁源加到 Morphe Manager,选好 APK 一键打包即可。
+所有补丁在打包阶段直接处理 DEX 字节码和必要的 APK 资源,**无需 root、无需 Termux、无需运行任何脚本**——只要把补丁源加到 Morphe Manager,选好 APK 一键打包即可。
 
 > [!NOTE]
 > 这些补丁基于对开源还原工具逻辑的移植,目标是在 Morphe 生态里复刻“应用内自足”的还原流程。
@@ -44,17 +44,31 @@ https://github.com/sjshb57/Pairip-Patches
 ## 🧩 包含的补丁
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.12.0](https://github.com/sjshb57/Pairip-Patches/releases/tag/v1.12.0)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`main`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**4 patches** across **0 apps**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
+> **[v1.12.0](https://github.com/sjshb57/Pairip-Patches/releases/tag/v1.12.0)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`main`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**6 patches** across **0 apps**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
-| # | App | Patches | Version | Package |
-|---|---|---|---|---|
-| 1 | [**Universal**](PATCHES.md#universal) | 4 | — | — |
+| # | App                                   | Patches | Version | Package |
+|---|---------------------------------------|---------|---------|---------|
+| 1 | [**Universal**](PATCHES.md#universal) | 6       | —       | —       |
 <!-- PATCHES_END -->
 
 > [!TIP]
-> 默认情况下,**前三个还原补丁已勾选**(开箱即用),`Strip debug info` 为可选项需手动勾选。
+> 默认情况下,**前五个补丁建议勾选**(开箱即用),`Strip debug info` 为可选项需手动勾选。
 
 ### 📌 补丁原理详解
+
+<details>
+<summary><b>🧩 Fix pairip manifest</b> — 修复 Manifest 中的 Pairip 类引用</summary>
+
+记录 Pairip 壳 Application 的父类,并在 finalize 阶段还原 `android:name`,同时删除指向已移除 Pairip 类的组件和属性。单独选择时也会自动执行必要的前置解析。
+
+</details>
+
+<details>
+<summary><b>🧹 Remove pairip resources</b> — 清理 Pairip 资源</summary>
+
+删除文件头为 `00 49 41 50 02` 的 Pairip IAP 资源,以及 `res/xml/splits0.xml`。
+
+</details>
 
 <details>
 <summary><b>🔓 Remove pairip protection</b> — 还原 pairip 字符串混淆与 VMRunner 保护</summary>
@@ -124,7 +138,7 @@ https://github.com/sjshb57/Pairip-Patches
 
 1. 按上方 [一键添加](#-一键添加到-morphe) 把补丁源加入 Morphe Manager
 2. 在 Manager 中选择你要修补的 **APK** 文件
-3. 在补丁列表中勾选需要的补丁(三个还原补丁默认已勾选)
+3. 在补丁列表中按需勾选补丁;依赖补丁会自动执行
 4. 点击 **Patch** 开始打包,完成后安装即可
 
 ---

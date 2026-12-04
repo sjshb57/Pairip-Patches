@@ -112,11 +112,7 @@ private fun minimalReturnFor(returnType: String): String = when (returnType) {
     else -> "const/4 v0, 0x0\nreturn-object v0"
 }
 
-/**
- * 从三个指定恢复类中统一提取 String。
- * 只接受 const-string(/jumbo) 紧邻 sput-object，且目标字段确实为 String 的赋值。
- * Method 字段写入不会进入 String 映射或 String holder 集合。
- */
+/** 从指定恢复类提取 String 字段；Method 字段不参与映射。 */
 private fun collectStringRestores():
     Pair<Map<String, String>, Set<String>> {
     val values = LinkedHashMap<String, String>()
@@ -158,7 +154,7 @@ private fun collectStringRestores():
     return values to holders
 }
 
-/** 把已知字符串字段的 sget-object 使用点还原为 const-string。 */
+/** 将已知 String 字段的 sget-object 使用点还原为 const-string。 */
 private fun restoreStringUses(
     stringMap: Map<String, String>,
     holderTypes: Set<String>,
@@ -394,8 +390,6 @@ val removePairipPatch = patch(
     )
 
     execute {
-        resolveOriginalApplication(APPLICATION_CLASS)
-
         val (stringMap, stringHolderTypes) = collectStringRestores()
         val mappedStringFields = stringMap.keys
         val dedicatedHolders = stringHolderTypes.filterTo(LinkedHashSet()) {

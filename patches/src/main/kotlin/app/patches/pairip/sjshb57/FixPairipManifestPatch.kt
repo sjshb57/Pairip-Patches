@@ -34,12 +34,7 @@ private const val ANDROID_APPLICATION = "Landroid/app/Application;"
 
 private val COMPONENT_TAGS = listOf("activity", "activity-alias", "service", "receiver", "provider")
 
-/**
- * 原始 Application 的解析结果：
- *   null                 → 未解析（未运行 / 不需要改）
- *   ANDROID_APPLICATION  → 原应用没有自定义 Application，应删除 android:name
- *   其它                 → 原 Application 的 dex 类型（Lxx/yy/Zz;）
- */
+/** 原 Application 的 DEX 类型；默认 Application 用 ANDROID_APPLICATION 表示。 */
 @Volatile
 private var originalApplicationType: String? = null
 
@@ -51,14 +46,7 @@ private fun resolveClassName(name: String, packageName: String): String = when {
     else -> name
 }
 
-/**
- * 在 bytecode 阶段、pairip 类被删除前调用：确定原本的 Application。
- *
- *   A. 壳类 Lcom/pairip/application/Application; 还在 → 直接取其 superclass（最准确）
- *   B. 壳类已不存在（例如 APK 已被旧版本补丁处理过、manifest 却没修）→ 兜底：
- *      在非 pairip 类中找 android.app.Application 的子类，取继承链的"叶子"；
- *      只有唯一一个叶子时才采用，否则放弃（交给 finalize 报错，避免瞎猜）
- */
+/** 在 Pairip 壳类删除前解析原 Application；壳类缺失时仅接受唯一候选。 */
 internal fun resolveOriginalApplication(shellType: String) {
     originalApplicationType = null
 
@@ -99,12 +87,21 @@ internal fun resolveOriginalApplication(shellType: String) {
     logger.info("pairip: shell application missing, fallback resolved = $originalApplicationType")
 }
 
-internal val fixPairipManifestPatch = patch(
-    description = "Points <application android:name> back to the original Application and removes " +
-        "manifest entries that reference deleted com.pairip classes.",
-) {
+private val resolveOriginalApplicationPatch = patch {
     execute {
-        // 真正的工作在 finalize 里做（需要 bytecode patch 先收集到原 Application）
+        resolveOriginalApplication("Lcom/pairip/application/Application;")
+    }
+}
+
+@Suppress("unused")
+val fixPairipManifestPatch = patch(
+    name = "Fix pairip manifest",
+    description = "Restores the original Application and removes manifest entries that reference Pairip classes.",
+    default = false,
+) {
+    dependsOn(resolveOriginalApplicationPatch)
+    execute {
+        // Manifest 在 finalize 中统一修改。
     }
 
     finalize {
@@ -121,7 +118,6 @@ internal val fixPairipManifestPatch = patch(
                 return v.isNotEmpty() && resolveClassName(v, packageName).startsWith(PAIRIP_JAVA_PREFIX)
             }
 
-            // 1. <application android:name>
             if (application.isPairipAttr("android:name")) {
                 val original = originalApplicationType ?: throw PatchException(
                     "AndroidManifest.xml uses pairip application " +
@@ -138,7 +134,6 @@ internal val fixPairipManifestPatch = patch(
                 }
             }
 
-            // 2. 其它 <application> 属性里对 pairip 类的引用（如 appComponentFactory / backupAgent）
             listOf("android:appComponentFactory", "android:backupAgent").forEach { attr ->
                 if (application.isPairipAttr(attr)) {
                     logger.info("pairip: manifest removed $attr=${application.attribute(attr)}")
@@ -146,7 +141,6 @@ internal val fixPairipManifestPatch = patch(
                 }
             }
 
-            // 3. 指向 com.pairip.* 的组件（如 com.pairip.licensecheck.LicenseActivity）
             COMPONENT_TAGS.forEach { tag ->
                 xml.elements(tag).toList()
                     .filter { it.isPairipAttr("android:name") || it.isPairipAttr("android:targetActivity") }

@@ -22,11 +22,14 @@ private fun isPairipAsset(path: String): Boolean {
     }
 }
 
-internal val removePairipResourcePatch = patch(
+@Suppress("unused")
+val removePairipResourcePatch = patch(
+    name = "Remove pairip resources",
     description = "Removes Pairip virtualization assets and splits0.xml.",
+    default = false,
 ) {
     execute {
-        // 删除具有 IAP 文件头的 assets 文件。
+        // 删除具有 IAP 文件头的 assets 文件
         listApkEntries("assets/")
             .filter(::isPairipAsset)
             .forEach(::deleteResource)

@@ -1,16 +1,36 @@
 ## [1.12.0](https://github.com/sjshb57/Pairip-Patches/compare/v1.11.6...v1.12.0) (2026-12-05)
 
-### ✨ New Features
+v1.12.0
 
-* add patch to remove Pairip resources ([8b4d9c8](https://github.com/sjshb57/Pairip-Patches/commit/8b4d9c8e368fe71a2d09d1c438a205ef6149522b))
-* **does:** update README warning section ([5549b19](https://github.com/sjshb57/Pairip-Patches/commit/5549b19f03f1de0c47605d6b9771a5f64eb83528))
+✨ New Features
 
-## [1.12.0](https://github.com/sjshb57/Pairip-Patches/compare/v1.11.6...v1.12.0) (2026-12-04)
+- Add Pairip resource cleanup to remove virtualization assets and "splits0.xml".
+- Integrate resource cleanup into the Remove Pairip Protection patch.
 
-### ✨ New Features
+🔧 Improvements
 
-* add patch to remove Pairip resources ([8b4d9c8](https://github.com/sjshb57/Pairip-Patches/commit/8b4d9c8e368fe71a2d09d1c438a205ef6149522b))
-* **does:** update README warning section ([5549b19](https://github.com/sjshb57/Pairip-Patches/commit/5549b19f03f1de0c47605d6b9771a5f64eb83528))
+- Add string restoration support for "com.aantik.vmrunnerlogger.Object".
+- Improve Pairip invocation and field-reference cleanup.
+- Add safe default-value handling when removing Pairip method calls.
+- Verify external references before removing Pairip classes and string holders.
+- Migrate patches to the generic Patcher API.
+- Replace internal class-map manipulation with the official "removeClasses()" API.
+- Update Morphe Patcher to "2.9.0-dev.1".
+- Update Gradle and build dependencies.
+- Improve patch metadata generation and README generation.
+- Add Android API compatibility checks.
+
+📚 Documentation
+
+- Update Pairip restoration documentation and README warnings.
+- Add the generated "PATCHES.md" reference.
+- Improve patch descriptions and metadata presentation.
+
+⚙️ CI & Maintenance
+
+- Add automated issue triage.
+- Improve issue filtering and closed-issue rechecks.
+- Update GitHub Actions workflows and project dependencies.
 
 ## [1.11.6](https://github.com/sjshb57/Pairip-Patches/compare/v1.11.5...v1.11.6) (2026-11-25)
 

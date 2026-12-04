@@ -39,7 +39,7 @@ import java.util.logging.Logger
 
 private val logger = Logger.getLogger("InlineCallWrappers")
 
-/** 桩名后缀 $<数字>，如 $001 / $007 */
+/** 转发桩的方法名后缀，$无序英文或数字 */
 private val WRAPPER_NAME = Regex("""\$\d+$""")
 
 private val INVOKE_OPCODES = setOf(

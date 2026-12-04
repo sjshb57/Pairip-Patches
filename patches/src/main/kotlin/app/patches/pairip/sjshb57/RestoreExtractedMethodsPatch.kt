@@ -34,13 +34,10 @@ private val logger = Logger.getLogger("RestoreExtracted")
 private const val REFLECT_INVOKE = "Ljava/lang/reflect/Method;->invoke("
 private const val METHOD_TYPE = "Ljava/lang/reflect/Method;"
 
-/**
- * 补丁二还原过的“主类” type 集合，供补丁四（内联 call wrapper）限定范围使用：
- * 只有 pairip 真正动过（有 $c 抽离方法被还原）的主类才允许内联，正常类一律不碰。
- */
+/** 已还原的主类，供转发桩补丁限定处理范围。 */
 internal val restoredHostTypes = mutableSetOf<String>()
 
-/** 类名是否形如 "<主类>$c<数字>;" */
+/** 判断是否为 "<主类>$c<数字>;" 辅助类。 */
 private fun nameLooksExtracted(type: String): Boolean {
     val idx = type.lastIndexOf($$"$c")
     if (idx < 0) return false
@@ -115,7 +112,6 @@ val restoreExtractedMethodsPatch = patch(
         val removed = removeClasses(restoredTypes)
 
         // ── 3) 删 Method 占位类：仅当全 app 已无 sget-object 残留引用它的字段
-        //      （某个桩没被还原时它的 Method 字段还会被读，这种占位类保留以免悬空）
         val stillReferenced = HashSet<String>()
         classDefForEach { cd ->
             cd.methods.forEach { m ->
