@@ -142,7 +142,6 @@ https://github.com/sjshb57/Pairip-Patches
 
 > [!WARNING]
 > - 类删除使用 Patcher 2.9.0 的 `removeClasses()` API,可在 **STRIP_FAST** 模式下从原始 DEX 中剔除类,不再强制切换到 FULL 模式。
-> - `STRIP_FAST` 会保留未修改的原始类,只重写变更类和新增类；被删除的类不会写入输出 DEX。最终 DEX 数量及编号由 Patcher 负责处理。
 > - 还原属于逆向性质的操作,**仅供学习研究**,请在合法合规的前提下使用。
 
 ---
