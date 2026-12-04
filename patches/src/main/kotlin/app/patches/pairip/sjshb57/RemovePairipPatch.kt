@@ -359,8 +359,7 @@ private fun isReferencedOutside(
 
         classDef.methods.forEach { method ->
             method.instructionsOrNull?.forEach instructionLoop@{ insn ->
-                val ref = (insn as? ReferenceInstruction)?.reference
-                val match = when (ref) {
+                val match = when (val ref = (insn as? ReferenceInstruction)?.reference) {
                     is FieldReference -> ref.definingClass == type || ref.type.referencesType()
                     is MethodReference -> ref.definingClass == type ||
                         ref.returnType.referencesType() ||
