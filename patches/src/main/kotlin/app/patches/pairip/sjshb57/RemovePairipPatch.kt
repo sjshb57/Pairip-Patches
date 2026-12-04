@@ -97,9 +97,10 @@ val removePairipPatch = bytecodePatch(
     description = "Restores obfuscated strings and removes pairip bytecode protection.",
     default = false,
 ) {
-    // 删除 pairip 类后 manifest 仍引用 com.pairip.application.Application 会导致启动闪退，
-    // 由 fixPairipManifestPatch 在 finalize 阶段把 android:name 还原为原 Application。
-    dependsOn(fixPairipManifestPatch)
+    dependsOn(
+        fixPairipManifestPatch,
+        removePairipResourcePatch,
+    )
 
     execute {
         // ── Step 0: 在删除 pairip 类之前记录壳 Application 的父类（即原 Application）
