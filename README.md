@@ -44,20 +44,11 @@ https://github.com/sjshb57/Pairip-Patches
 ## 🧩 包含的补丁
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.11.6](https://github.com/sjshb57/Pairip-Patches/releases/tag/v1.11.6)**&nbsp;&nbsp;•&nbsp;&nbsp;`main`&nbsp;&nbsp;•&nbsp;&nbsp;4 patches total
-<details open>
-<summary>🌐 Universal&nbsp;&nbsp;•&nbsp;&nbsp;4 patches</summary>
-<br>
+> **[v1.12.0](https://github.com/sjshb57/Pairip-Patches/releases/tag/v1.12.0)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`main`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**4 patches** across **0 apps**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
-| 💊&nbsp;Patch                                               | 📜&nbsp;Description                                                                                                                           | ⚙️&nbsp;Options |
-|-------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------|-----------------|
-| [Inline pairip call wrappers](#inline-pairip-call-wrappers) | Inlines pairip's static call-wrapper stubs ($<number>) back into their call sites and removes the stubs.                                      |                 |
-| [Remove pairip protection](#remove-pairip-protection)       | Restores obfuscated strings and removes pairip bytecode protection.                                                                           |                 |
-| [Restore extracted methods](#restore-extracted-methods)     | Inlines methods hidden in $c<number> helper classes back into the host class, then removes those helper and reflection method-holder classes. |                 |
-| [Strip debug info](#strip-debug-info)                       | Removes .line (line numbers) and .source (source file name) debug data from every class. Optional, disabled by default.                       |                 |
-
-</details>
-
+| # | App | Patches | Version | Package |
+|---|---|---|---|---|
+| 1 | [**Universal**](PATCHES.md#universal) | 4 | — | — |
 <!-- PATCHES_END -->
 
 > [!TIP]

@@ -1,3 +1,10 @@
+## [1.12.0](https://github.com/sjshb57/Pairip-Patches/compare/v1.11.6...v1.12.0) (2026-12-04)
+
+### ✨ New Features
+
+* add patch to remove Pairip resources ([8b4d9c8](https://github.com/sjshb57/Pairip-Patches/commit/8b4d9c8e368fe71a2d09d1c438a205ef6149522b))
+* **does:** update README warning section ([5549b19](https://github.com/sjshb57/Pairip-Patches/commit/5549b19f03f1de0c47605d6b9771a5f64eb83528))
+
 ## [1.11.6](https://github.com/sjshb57/Pairip-Patches/compare/v1.11.5...v1.11.6) (2026-11-25)
 
 ### 🐛 Bug Fixes
