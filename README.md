@@ -49,12 +49,12 @@ https://github.com/sjshb57/Pairip-Patches
 <summary>🌐 Universal&nbsp;&nbsp;•&nbsp;&nbsp;4 patches</summary>
 <br>
 
-| 💊&nbsp;Patch | 📜&nbsp;Description | ⚙️&nbsp;Options |
-|----------|----------------|-----------|
-| [Inline pairip call wrappers](#inline-pairip-call-wrappers) | Inlines pairip's static call-wrapper stubs ($<number>) back into their call sites and removes the stubs. |  |
-| [Remove pairip protection](#remove-pairip-protection) | Restores obfuscated strings and removes pairip bytecode protection. |  |
-| [Restore extracted methods](#restore-extracted-methods) | Inlines methods hidden in $c<number> helper classes back into the host class, then removes those helper and reflection method-holder classes. |  |
-| [Strip debug info](#strip-debug-info) | Removes .line (line numbers) and .source (source file name) debug data from every class. Optional, disabled by default. |  |
+| 💊&nbsp;Patch                                               | 📜&nbsp;Description                                                                                                                           | ⚙️&nbsp;Options |
+|-------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------|-----------------|
+| [Inline pairip call wrappers](#inline-pairip-call-wrappers) | Inlines pairip's static call-wrapper stubs ($<number>) back into their call sites and removes the stubs.                                      |                 |
+| [Remove pairip protection](#remove-pairip-protection)       | Restores obfuscated strings and removes pairip bytecode protection.                                                                           |                 |
+| [Restore extracted methods](#restore-extracted-methods)     | Inlines methods hidden in $c<number> helper classes back into the host class, then removes those helper and reflection method-holder classes. |                 |
+| [Strip debug info](#strip-debug-info)                       | Removes .line (line numbers) and .source (source file name) debug data from every class. Optional, disabled by default.                       |                 |
 
 </details>
 
@@ -72,14 +72,14 @@ https://github.com/sjshb57/Pairip-Patches
 
 针对使用 **pairip** 加固的应用,完成以下还原工作:
 
-| 步骤 | 作用 |
-| :--- | :--- |
-| **字符串还原** | 从 `Application` 类(或 `appkiller` / `ObjectLogger` 风格)提取被混淆的字符串映射,把使用方的 `sget-object` 还原成 `const-string`,并清除配套的垃圾 `const/4` 指令 |
-| **VMRunner 清空** | 把所有调用 `VMRunner` 的方法体替换为按返回类型的最小返回 |
-| **残留清理** | 删除引用 `Lcom/pairip/` 的 invoke / 字段访问指令,删除被清空后只剩 `return-void` 的空 `<clinit>` |
-| **类清除** | 真正删除 `com/pairip/` 类与字符串占位类 |
+| 步骤              | 作用                                                                                                                                                                                                                                        |
+|:------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **字符串还原**    | 从 `Application` 类(或 `appkiller` / `ObjectLogger` 风格)提取被混淆的字符串映射,把使用方的 `sget-object` 还原成 `const-string`,并清除配套的垃圾 `const/4` 指令                                                                              |
+| **VMRunner 清空** | 把所有调用 `VMRunner` 的方法体替换为按返回类型的最小返回                                                                                                                                                                                    |
+| **残留清理**      | 删除引用 `Lcom/pairip/` 的 invoke / 字段访问指令,删除被清空后只剩 `return-void` 的空 `<clinit>`                                                                                                                                             |
+| **类清除**        | 真正删除 `com/pairip/` 类与字符串占位类                                                                                                                                                                                                     |
 | **Manifest 修复** | 把 `<application android:name>` 从 `com.pairip.application.Application` 还原为原 Application(取壳类父类;壳类已缺失时兜底查找唯一的 Application 子类),并删除 `com.pairip.licensecheck.LicenseActivity` 等指向已删类的组件,避免安装后启动闪退 |
-| **常量类删除** | 删除 pairip 注入的整数常量容器类(`super` 为 `Object`、无方法、无实例字段、仅 `static final int` 字段且全 app 零引用) |
+| **常量类删除**    | 删除 pairip 注入的整数常量容器类(`super` 为 `Object`、无方法、无实例字段、仅 `static final int` 字段且全 app 零引用)                                                                                                                        |
 
 </details>
 
@@ -141,8 +141,8 @@ https://github.com/sjshb57/Pairip-Patches
 ## ⚠️ 注意事项
 
 > [!WARNING]
-> - 还原补丁(`Remove pairip protection` / `Restore extracted methods` / `Inline pairip call wrappers`)需要真正删除类,会强制启用 **FULL 编译模式**(完整重写 DEX),代价是**打包更慢、更耗内存**,低内存设备打包大型应用时可能失败。
-> - FULL 模式按线程分段编译,产物可能是**多个 DEX**,属正常现象,不影响运行(Android 原生支持 multidex)。
+> - 类删除使用 Patcher 2.9.0 的 `removeClasses()` API,可在 **STRIP_FAST** 模式下从原始 DEX 中剔除类,不再强制切换到 FULL 模式。
+> - `STRIP_FAST` 会保留未修改的原始类,只重写变更类和新增类；被删除的类不会写入输出 DEX。最终 DEX 数量及编号由 Patcher 负责处理。
 > - 还原属于逆向性质的操作,**仅供学习研究**,请在合法合规的前提下使用。
 
 ---
@@ -153,10 +153,10 @@ https://github.com/sjshb57/Pairip-Patches
 
 提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/),版本变化规则如下:
 
-| 前缀 | 含义 | 版本变化 |
-| :--- | :--- | :--- |
-| `release:` | 常规发布 | patch&nbsp;(+0.0.1) |
-| `feat:` | 较大新功能 | minor&nbsp;(+0.1.0) |
+| 前缀                       | 含义                   | 版本变化            |
+|:---------------------------|:-----------------------|:--------------------|
+| `release:`                 | 常规发布               | patch&nbsp;(+0.0.1) |
+| `feat:`                    | 较大新功能             | minor&nbsp;(+0.1.0) |
 | `fix:` / `perf:` / `bump:` | 修复 / 优化 / 更新支持 | patch&nbsp;(+0.0.1) |
 
 本地构建:
