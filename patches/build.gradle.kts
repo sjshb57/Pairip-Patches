@@ -1,10 +1,23 @@
+
+import com.android.tools.r8.CompilationMode
+import com.android.tools.r8.D8
+import com.android.tools.r8.D8Command
+import com.android.tools.r8.OutputMode
+import com.android.tools.r8.utils.ArchiveResourceProvider
+import ru.vyarus.gradle.plugin.animalsniffer.AnimalSniffer
+
+plugins {
+    // Fails the build if the patches file uses JDK APIs that do not exist on Android.
+    alias(libs.plugins.animalsniffer)
+}
+
 group = "app.patches.sjshb57"
 
 patches {
     about {
         name = "Pairip Patches"
         description = "Restores obfuscated and code-extracted apps (pairip deobfuscation, method inlining, and more)"
-        source = "git@github.com/sjshb57/pairip-patches.git"
+        source = "git@github.com:sjshb57/pairip-patches.git"
         author = "sjshb57"
         contact = "na"
         website = "na"

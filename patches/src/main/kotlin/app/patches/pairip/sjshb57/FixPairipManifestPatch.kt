@@ -69,7 +69,6 @@ internal fun BytecodePatchContext.resolveOriginalApplication(shellType: String) 
         return
     }
 
-    // 兜底 B
     val superOf = HashMap<String, String>()
     classDefForEach { classDef ->
         if (classDef.type.startsWith("Lcom/pairip/")) return@classDefForEach

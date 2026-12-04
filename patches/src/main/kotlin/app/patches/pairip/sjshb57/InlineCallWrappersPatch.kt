@@ -73,7 +73,7 @@ private class ParsedWrapper(val realOpcode: Opcode, val realTarget: MethodRefere
 
 /** 解析一个候选桩方法引用，纯转发才返回结果，否则 null */
 private fun BytecodePatchContext.parseWrapper(ref: MethodReference): ParsedWrapper? {
-    val classDef = classDefByOrNull(ref.definingClass) ?: return null // 不在本 app
+    val classDef = classDefByOrNull(ref.definingClass) ?: return null
     val method = classDef.methods.firstOrNull { m ->
         m.name == ref.name &&
                 m.returnType == ref.returnType &&
@@ -82,7 +82,6 @@ private fun BytecodePatchContext.parseWrapper(ref: MethodReference): ParsedWrapp
     if (!AccessFlags.STATIC.isSet(method.accessFlags)) return null
     val insns = method.implementation?.instructions?.toList() ?: return null
 
-    // 纯转发：恰好一条真实 invoke，其余只能是 move-result* / return*
     val invokes = insns.filter { it.opcode in INVOKE_OPCODES }
     if (invokes.size != 1) return null
     val realInvoke = invokes[0]
@@ -131,14 +130,12 @@ val inlineCallWrappersPatch = bytecodePatch(
             return cache.getOrPut(ref.toString()) { parseWrapper(ref) }
         }
 
-        // 只处理补丁二还原过的主类（pairip 真正动过的），按 type 直接取；正常类一律不碰。
         var inlined = 0
         val usedWrappers = LinkedHashSet<MethodReference>()
         restoredHostTypes.forEach { type ->
             val mutableClass = mutableClassDefByOrNull(type) ?: return@forEach
             mutableClass.methods.forEach { method ->
                 val impl = method.implementation ?: return@forEach
-                // 先收集再替换，避免遍历中改动指令列表
                 val replacements = ArrayList<Pair<Int, BuilderInstruction>>()
                 impl.instructions.forEachIndexed { index, insn ->
                     val parsed = resolve(insn) ?: return@forEachIndexed
@@ -153,7 +150,6 @@ val inlineCallWrappersPatch = bytecodePatch(
             }
         }
 
-        // 删桩：所有调用点已替换，按桩定义类删掉桩方法
         var removed = 0
         usedWrappers.groupBy { it.definingClass }.forEach { (classType, refs) ->
             val mutableClass = mutableClassDefByOrNull(classType) ?: return@forEach
