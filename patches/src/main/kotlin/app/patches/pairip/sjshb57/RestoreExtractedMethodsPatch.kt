@@ -1,8 +1,7 @@
 package app.patches.pairip.sjshb57
 
-import app.morphe.patcher.dex.BytecodeMode
-import app.morphe.patcher.patch.BytecodePatchContext
 import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.patch.removeClasses
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
@@ -17,7 +16,7 @@ import java.util.logging.Logger
  * 流程：
  *   1. 识别 <主类>$c<数字> 辅助类，把其中的 static 抽离方法搬回主类（替换主类里的反射桩）
  *   2. 替换桩前记录桩引用的 Method 占位类（反射容器，随机混淆名）
- *   3. 强制 FULL，删除已还原的 $c 辅助类
+ *   3. 使用 Patcher 删除 API 删除已还原的 $c 辅助类
  *   4. 删除 Method 占位类（仅当全 app 已无 sget-object 残留引用它，避免悬空）
  *
  * 识别：只看类名形如 <主类>$c<数字>。还原时要求主类有对应桩（方法体含 reflect Method.invoke）
@@ -50,38 +49,6 @@ private fun nameLooksExtracted(type: String): Boolean {
 /** "<主类>$c<数字>;" → "<主类>;" */
 private fun hostTypeOf(extractedType: String): String =
     extractedType.substringBeforeLast($$"$c") + ";"
-
-/** 反射拿到内部 classMap（用于真删除类） */
-@Suppress("UNCHECKED_CAST")
-private fun BytecodePatchContext.internalClassMap(): MutableMap<String, *> {
-    val cls = BytecodePatchContext::class.java
-
-    val patchClasses = try {
-        cls.getDeclaredField("patchClasses").apply { isAccessible = true }.get(this)
-    } catch (_: NoSuchFieldException) {
-        cls.declaredMethods
-            .first { it.name.startsWith("getPatchClasses") && it.parameterCount == 0 }
-            .apply { isAccessible = true }
-            .invoke(this)
-    } ?: error("patchClasses 为 null")
-
-    return patchClasses.javaClass
-        .getDeclaredField("classMap")
-        .apply { isAccessible = true }
-        .get(patchClasses) as MutableMap<String, *>
-}
-
-/** 反射把编译模式强制为 FULL，否则 STRIP 模式下 classMap.remove 删不掉原始类 */
-private fun BytecodePatchContext.forceFullBytecodeMode() {
-    val config = BytecodePatchContext::class.java
-        .getDeclaredField("config")
-        .apply { isAccessible = true }
-        .get(this)
-    config.javaClass
-        .getDeclaredField("bytecodeMode")
-        .apply { isAccessible = true }
-        .set(config, BytecodeMode.FULL)
-}
 
 @Suppress("unused")
 val restoreExtractedMethodsPatch = bytecodePatch(
@@ -148,11 +115,8 @@ val restoreExtractedMethodsPatch = bytecodePatch(
             restoredHostTypes += hostType
         }
 
-        // ── 2) 删除：强制 FULL，删除已还原的 $c 辅助类
-        forceFullBytecodeMode()
-        val classMap = internalClassMap()
-        var removed = 0
-        restoredTypes.forEach { if (classMap.remove(it) != null) removed++ }
+        // ── 2) 删除已还原的 $c 辅助类
+        val removed = removeClasses(restoredTypes)
 
         // ── 3) 删 Method 占位类：仅当全 app 已无 sget-object 残留引用它的字段
         //      （某个桩没被还原时它的 Method 字段还会被读，这种占位类保留以免悬空）
@@ -168,10 +132,8 @@ val restoreExtractedMethodsPatch = bytecodePatch(
                 }
             }
         }
-        var holders = 0
-        methodHolderTypes.forEach { type ->
-            if (type !in stillReferenced && classMap.remove(type) != null) holders++
-        }
+        val unusedHolders = methodHolderTypes - stillReferenced
+        val holders = removeClasses(unusedHolders)
 
         logger.info("restored ${restoredTypes.size} methods, removed $removed helper + $holders method-holder classes")
     }

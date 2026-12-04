@@ -12,8 +12,8 @@ import java.util.logging.Logger
  *   .line   → 遍历方法 implementation 的每条指令，clear 其所在 MethodLocation 的 debugItems
  *             （debugItems 含行号/局部变量等纯调试数据，对运行无影响）
  *
- * 注意：清 debug 要遍历并修改几乎所有类，会让打补丁变慢，且使编译写出所有类
- * （STRIP 会退化成 FULL 的写出量）。与删类补丁（已 FULL）一起用时不增加额外负担。
+ * 注意：清 debug 要遍历并修改几乎所有类，会让打补丁变慢，并使 STRIP_FAST
+ * 失去只重写少量变更类的优势；但不需要切换到 FULL 模式。
  */
 
 private val logger = Logger.getLogger("StripDebugInfo")
@@ -30,7 +30,6 @@ val stripDebugInfoPatch = bytecodePatch(
 
         classDefForEach { classDef ->
             val hasSource = classDef.sourceFile != null
-            // 有 source 必须 mutable；无 source 时再判断有没有 line（决定值不值得 mutable）
             val needMutable = hasSource || classDef.methods.any { m ->
                 m.implementation?.debugItems?.any() == true
             }
@@ -38,13 +37,11 @@ val stripDebugInfoPatch = bytecodePatch(
 
             val mutableClass = mutableClassDefByOrNull(classDef.type) ?: return@classDefForEach
 
-            // .source
             if (hasSource) {
                 mutableClass.setSourceFile(null)
                 sourceCleared++
             }
 
-            // .line：就地清每条指令所在位置的 debugItems，边清边记（无需预先知道 hasLine）
             mutableClass.methods.forEach { method ->
                 val impl = method.implementation ?: return@forEach
                 var cleared = false

@@ -1,14 +1,13 @@
 package app.patches.pairip.sjshb57
 
-import app.morphe.patcher.dex.BytecodeMode
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.extensions.InstructionExtensions.instructionsOrNull
 import app.morphe.patcher.extensions.InstructionExtensions.removeInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.removeInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
-import app.morphe.patcher.patch.BytecodePatchContext
 import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.patch.removeClasses
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
@@ -33,7 +32,7 @@ import java.util.logging.Logger
  *   Step 3  清空所有调用 VMRunner 的方法体
  *   Step 4  删除引用 Lcom/pairip/ 的指令（invoke / 字段访问）
  *   Step 5  删除被掏空、只剩 return-void 的 <clinit>
- *   Step 6  强制 FULL 模式，真删除 pairip 类 + 占位类
+ *   Step 6  通过 Patcher 删除 API 删除 pairip 类 + 占位类及无引用常量类
  *
  * Manifest：依赖 fixPairipManifestPatch（见 FixPairipManifestPatch.kt），Step 0 先记录壳
  *   com.pairip.application.Application 的父类，finalize 时把 <application android:name>
@@ -76,38 +75,6 @@ private fun minimalReturnFor(returnType: String): String = when (returnType) {
     else -> "const/4 v0, 0x0\nreturn-object v0"
 }
 
-/** 反射拿到内部 classMap（用于真删除类） */
-@Suppress("UNCHECKED_CAST")
-private fun BytecodePatchContext.internalClassMap(): MutableMap<String, *> {
-    val cls = BytecodePatchContext::class.java
-
-    val patchClasses = try {
-        cls.getDeclaredField("patchClasses").apply { isAccessible = true }.get(this)
-    } catch (_: NoSuchFieldException) {
-        cls.declaredMethods
-            .first { it.name.startsWith("getPatchClasses") && it.parameterCount == 0 }
-            .apply { isAccessible = true }
-            .invoke(this)
-    } ?: error("patchClasses 为 null")
-
-    return patchClasses.javaClass
-        .getDeclaredField("classMap")
-        .apply { isAccessible = true }
-        .get(patchClasses) as MutableMap<String, *>
-}
-
-/** 反射把编译模式强制为 FULL，否则 STRIP 模式下 classMap.remove 删不掉原始类 */
-private fun BytecodePatchContext.forceFullBytecodeMode() {
-    val config = BytecodePatchContext::class.java
-        .getDeclaredField("config")
-        .apply { isAccessible = true }
-        .get(this)
-    config.javaClass
-        .getDeclaredField("bytecodeMode")
-        .apply { isAccessible = true }
-        .set(config, BytecodeMode.FULL)
-}
-
 /** 方法体是否只有一条 return-void（被清空的空方法） */
 private fun com.android.tools.smali.dexlib2.iface.Method.isOnlyReturnVoid(): Boolean {
     val insns = implementation?.instructions?.toList() ?: return false
@@ -148,7 +115,6 @@ val removePairipPatch = bytecodePatch(
         classDefForEach { classDef ->
             if (classDef.type !in STRING_SOURCE_CLASSES) return@classDefForEach
             classDef.methods.forEach methods@{ method ->
-                // StartupLauncher 只看 restoreString()，restoreMethod() 跳过
                 if (classDef.type == STARTUP_LAUNCHER_CLASS && method.name != RESTORE_STRING_METHOD)
                     return@methods
                 val insns = method.instructionsOrNull?.toList() ?: return@methods
@@ -220,7 +186,6 @@ val removePairipPatch = bytecodePatch(
                 if (classDef.type in placeholderClasses) return@classDefForEach
                 classDef.methods.forEach methods@{ method ->
                     val insns = method.instructionsOrNull?.toList() ?: return@methods
-                    // (constIndex, sgetIndex, replacementSmali)
                     val edits = ArrayList<Triple<Int, Int, String>>()
                     insns.forEachIndexed { index, insn ->
                         if (insn.opcode != Opcode.SGET_OBJECT) return@forEachIndexed
@@ -241,7 +206,6 @@ val removePairipPatch = bytecodePatch(
                                 m.parameterTypes.map { it.toString() } ==
                                 method.parameterTypes.map { it.toString() }
                     } ?: return@methods
-                    // 从后往前：先 replace sget，再删 const（避免索引偏移）
                     edits.sortedByDescending { it.second }.forEach { (constIndex, sgetIndex, smali) ->
                         mutableMethod.replaceInstruction(sgetIndex, smali)
                         mutableMethod.removeInstruction(constIndex)
@@ -258,7 +222,6 @@ val removePairipPatch = bytecodePatch(
         classDefForEach { classDef ->
             if (classDef.type.startsWith(PAIRIP_PREFIX)) return@classDefForEach
 
-            // 只读预检测：这个类有没有活要干，没有就不进入 mutable
             val vmrunnerTargets = classDef.methods.filter { method ->
                 method.instructionsOrNull?.any { insn ->
                     insn.opcode == Opcode.INVOKE_STATIC &&
@@ -269,7 +232,6 @@ val removePairipPatch = bytecodePatch(
             val hasPairipRef = classDef.methods.any { method ->
                 method.instructionsOrNull?.any { isPairipRef(it) } == true
             }
-            // 已是空壳的 <clinit>：这类类可能不含 VMRunner / pairip 引用，需单独识别
             val hasExistingEmptyClinit = classDef.methods.any { m ->
                 m.name == "<clinit>" && m.isOnlyReturnVoid()
             }
@@ -314,8 +276,6 @@ val removePairipPatch = bytecodePatch(
         //    Step 7  pairip 整数常量类候选：super 为 Object、无注解、无任何方法、无实例字段、
         //            仅 static final int 字段且数量 ≥ 2、类名末段为 ≥24 位纯小写乱码；
         //            再经下面的零引用扫描确认后删（最多一个）
-        forceFullBytecodeMode()
-        val classMap = internalClassMap()
         val typesToRemove = HashSet<String>()
         val constCandidates = LinkedHashSet<String>()
         classDefForEach { classDef ->
@@ -326,10 +286,9 @@ val removePairipPatch = bytecodePatch(
             }
             // Step 7 候选
             if (classDef.superclass != "Ljava/lang/Object;") return@classDefForEach
-            if (classDef.annotations.any()) return@classDefForEach // 带注解（如 @Metadata）的是正常类，绝非 pairip 垃圾
+            if (classDef.annotations.any()) return@classDefForEach
             if (classDef.methods.any()) return@classDefForEach
             if (classDef.instanceFields.any()) return@classDefForEach
-            // 类名末段必须是足够长的纯小写乱码（pairip 随机命名特征），排除 Ed25519Kt 这类正常短名
             val simpleName = classDef.type.substringAfterLast('/').removeSuffix(";")
             if (simpleName.length < 24 || !simpleName.all { it in 'a'..'z' }) return@classDefForEach
             val staticFields = classDef.staticFields.toList()
@@ -341,11 +300,7 @@ val removePairipPatch = bytecodePatch(
             }
             if (allFinalIntStatic) constCandidates += classDef.type
         }
-        var removed = 0
-        typesToRemove.forEach { if (classMap.remove(it) != null) removed++ }
 
-        // 零引用扫描（候选确定后单独一趟）：任一指令的引用文本里出现候选类 type，
-        // 就说明被引用，剔除；既防误删、也再次印证它是无用常量类
         if (constCandidates.isNotEmpty()) {
             classDefForEach { classDef ->
                 if (constCandidates.isEmpty()) return@classDefForEach
@@ -358,7 +313,8 @@ val removePairipPatch = bytecodePatch(
             }
         }
 
-        val constRemoved = constCandidates.firstOrNull()?.let { classMap.remove(it) != null } == true
+        val removed = removeClasses(typesToRemove)
+        val constRemoved = constCandidates.firstOrNull()?.let { removeClasses(it) > 0 } == true
 
         logger.info("pairip: removed $removed classes" + if (constRemoved) " + 1 const class" else "")
     }
