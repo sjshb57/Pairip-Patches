@@ -1,3 +1,9 @@
+## [1.12.1](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.0...v1.12.1) (2026-12-07)
+
+### 🐛 Bug Fixes
+
+* restore v1.12.0 bundle metadata ([8dcd132](https://github.com/sjshb57/Pairip-Patches/commit/8dcd13293c66c099169c4734b2b2db82e845ed14))
+
 ## [1.12.0](https://github.com/sjshb57/Pairip-Patches/compare/v1.11.6...v1.12.0) (2026-12-05)
 
 v1.12.0

@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-05T06:12:10",
-  "description": "## [1.12.0](https://github.com/sjshb57/Pairip-Patches/compare/v1.11.6...v1.12.0) (2026-12-05)\n\n### ✨ New Features\n\n* add patch to remove Pairip resources ([8b4d9c8](https://github.com/sjshb57/Pairip-Patches/commit/8b4d9c8e368fe71a2d09d1c438a205ef6149522b))\n* **does:** update README warning section ([5549b19](https://github.com/sjshb57/Pairip-Patches/commit/5549b19f03f1de0c47605d6b9771a5f64eb83528))",
-  "download_url": "https://github.com/sjshb57/Pairip-Patches/releases/download/v1.12.0/patches-1.12.0.mpp",
+  "created_at": "2026-12-07T07:13:04",
+  "description": "## [1.12.1](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.0...v1.12.1) (2026-12-07)\n\n### 🐛 Bug Fixes\n\n* restore v1.12.0 bundle metadata ([8dcd132](https://github.com/sjshb57/Pairip-Patches/commit/8dcd13293c66c099169c4734b2b2db82e845ed14))",
+  "download_url": "https://github.com/sjshb57/Pairip-Patches/releases/download/v1.12.1/patches-1.12.1.mpp",
   "signature_download_url": "",
-  "version": "1.12.0"
+  "version": "1.12.1"
 }
