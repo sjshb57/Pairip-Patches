@@ -1,6 +1,8 @@
 package app.patches.pairip.sjshb57
 
-import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.patch.classDefForEach
+import app.morphe.patcher.patch.mutableClassDefByOrNull
+import app.morphe.patcher.patch.patch
 import java.util.logging.Logger
 
 /*
@@ -19,7 +21,7 @@ import java.util.logging.Logger
 private val logger = Logger.getLogger("StripDebugInfo")
 
 @Suppress("unused")
-val stripDebugInfoPatch = bytecodePatch(
+val stripDebugInfoPatch = patch(
     name = "Strip debug info",
     description = "Removes .line (line numbers) and .source (source file name) debug data from every class. Optional, disabled by default.",
     default = false,

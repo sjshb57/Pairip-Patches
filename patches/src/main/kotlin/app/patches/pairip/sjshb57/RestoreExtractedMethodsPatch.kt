@@ -1,6 +1,8 @@
 package app.patches.pairip.sjshb57
 
-import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.patch.classDefForEach
+import app.morphe.patcher.patch.mutableClassDefByOrNull
+import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.removeClasses
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
 import com.android.tools.smali.dexlib2.AccessFlags
@@ -20,7 +22,7 @@ import java.util.logging.Logger
  *   4. 删除 Method 占位类（仅当全 app 已无 sget-object 残留引用它，避免悬空）
  *
  * 识别：只看类名形如 <主类>$c<数字>。还原时要求主类有对应桩（方法体含 reflect Method.invoke）
- * 才动手——既是替换桩的必要前提，也挡住类名误判：没有反射桩的类不会被还原、也不会被删。
+ * 才动手——既是替换桩的必要前提，也挡住类名误判：没有反射桩的类不会被清理。
  *
  * Method 占位类：pairip 的桩通过 "sget-object <占位类>->字段:Ljava/lang/reflect/Method;"
  * 拿到反射 Method 再 invoke（占位类为随机混淆名）。这些占位类由 StartupLauncher.
@@ -51,7 +53,7 @@ private fun hostTypeOf(extractedType: String): String =
     extractedType.substringBeforeLast($$"$c") + ";"
 
 @Suppress("unused")
-val restoreExtractedMethodsPatch = bytecodePatch(
+val restoreExtractedMethodsPatch = patch(
     name = "Restore extracted methods",
     description = $$"Inlines methods hidden in $c<number> helper classes back into the host class, then removes those helper and reflection method-holder classes.",
     default = false,
@@ -63,21 +65,17 @@ val restoreExtractedMethodsPatch = bytecodePatch(
 
         // ── 1) 还原：把 $c 辅助类的 static 抽离方法搬回主类
         classDefForEach { classDef ->
-            // 识别：只看类名 <主类>$c<数字>
             if (!nameLooksExtracted(classDef.type)) return@classDefForEach
             val hostType = hostTypeOf(classDef.type)
 
-            // 抽离方法 = 辅助类里的 static 方法（带实现）
             val extractedMethod = classDef.methods.firstOrNull { m ->
                 AccessFlags.STATIC.isSet(m.accessFlags) && m.implementation != null
             } ?: return@classDefForEach
 
             val hostClass = mutableClassDefByOrNull(hostType) ?: return@classDefForEach
 
-            // 抽离方法参数[0] 是 this，去掉后即主类方法的参数列表
             val hostParams = extractedMethod.parameterTypes.map { it.toString() }.drop(1)
 
-            // 在主类找桩：同名、同返回、参数匹配，且方法体含 reflect Method.invoke
             val stub = hostClass.methods.firstOrNull { m ->
                 m.name == extractedMethod.name &&
                         m.returnType == extractedMethod.returnType &&
@@ -88,7 +86,6 @@ val restoreExtractedMethodsPatch = bytecodePatch(
                         } == true
             } ?: return@classDefForEach
 
-            // 替换桩之前，先记录桩里 sget-object 的 Method 占位类（反射容器）
             stub.implementation?.instructions?.forEach { insn ->
                 if (insn.opcode == Opcode.SGET_OBJECT) {
                     val ref = (insn as? ReferenceInstruction)?.reference
@@ -97,7 +94,6 @@ val restoreExtractedMethodsPatch = bytecodePatch(
                 }
             }
 
-            // 用抽离方法的实现 + 注解（保留 @Nullable 等）替换桩
             val restoredMethod = ImmutableMethod(
                 hostClass.type,
                 stub.name,

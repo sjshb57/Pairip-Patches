@@ -1,8 +1,9 @@
 package app.patches.pairip.sjshb57
 
-import app.morphe.patcher.patch.BytecodePatchContext
 import app.morphe.patcher.patch.PatchException
-import app.morphe.patcher.patch.resourcePatch
+import app.morphe.patcher.patch.classDefByOrNull
+import app.morphe.patcher.patch.classDefForEach
+import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.resourceXml
 import app.morphe.patcher.xml.XmlElement
 import java.util.logging.Logger
@@ -44,7 +45,6 @@ private var originalApplicationType: String? = null
 
 private fun dexTypeToJava(type: String) = type.removePrefix("L").removeSuffix(";").replace('/', '.')
 
-/** 把 manifest 里可能为相对写法（.Foo / Foo）的类名补全 */
 private fun resolveClassName(name: String, packageName: String): String = when {
     name.startsWith(".") -> packageName + name
     !name.contains('.') -> "$packageName.$name"
@@ -59,7 +59,7 @@ private fun resolveClassName(name: String, packageName: String): String = when {
  *      在非 pairip 类中找 android.app.Application 的子类，取继承链的"叶子"；
  *      只有唯一一个叶子时才采用，否则放弃（交给 finalize 报错，避免瞎猜）
  */
-internal fun BytecodePatchContext.resolveOriginalApplication(shellType: String) {
+internal fun resolveOriginalApplication(shellType: String) {
     originalApplicationType = null
 
     classDefByOrNull(shellType)?.let { shell ->
@@ -99,7 +99,7 @@ internal fun BytecodePatchContext.resolveOriginalApplication(shellType: String) 
     logger.info("pairip: shell application missing, fallback resolved = $originalApplicationType")
 }
 
-internal val fixPairipManifestPatch = resourcePatch(
+internal val fixPairipManifestPatch = patch(
     description = "Points <application android:name> back to the original Application and removes " +
         "manifest entries that reference deleted com.pairip classes.",
 ) {

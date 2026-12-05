@@ -1,7 +1,8 @@
 package app.patches.pairip.sjshb57
 
-import app.morphe.patcher.patch.BytecodePatchContext
-import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.patch.classDefByOrNull
+import app.morphe.patcher.patch.mutableClassDefByOrNull
+import app.morphe.patcher.patch.patch
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.builder.BuilderInstruction
@@ -72,8 +73,8 @@ private fun realOpcodeFor(stubInvoke: Opcode, callSiteRange: Boolean): Opcode? {
 private class ParsedWrapper(val realOpcode: Opcode, val realTarget: MethodReference)
 
 /** 解析一个候选桩方法引用，纯转发才返回结果，否则 null */
-private fun BytecodePatchContext.parseWrapper(ref: MethodReference): ParsedWrapper? {
-    val classDef = classDefByOrNull(ref.definingClass) ?: return null
+private fun parseWrapper(ref: MethodReference): ParsedWrapper? {
+    val classDef = classDefByOrNull(ref.definingClass) ?: return null // 不在本 app
     val method = classDef.methods.firstOrNull { m ->
         m.name == ref.name &&
                 m.returnType == ref.returnType &&
@@ -113,7 +114,7 @@ private fun buildInlined(callSite: Instruction, parsed: ParsedWrapper): BuilderI
 }
 
 @Suppress("unused")
-val inlineCallWrappersPatch = bytecodePatch(
+val inlineCallWrappersPatch = patch(
     name = "Inline pairip call wrappers",
     description = "Inlines pairip's static call-wrapper stubs ($<number>) back into their call sites and removes the stubs.",
     default = false,

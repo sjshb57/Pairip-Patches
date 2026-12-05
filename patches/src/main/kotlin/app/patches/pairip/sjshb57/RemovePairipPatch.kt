@@ -8,7 +8,7 @@ import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.patch.classDefForEach
 import app.morphe.patcher.patch.mutableClassDefByOrNull
-import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.removeClasses
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
@@ -42,6 +42,7 @@ private const val PAIRIP_PREFIX = "Lcom/pairip/"
 private const val APPLICATION_CLASS = "Lcom/pairip/application/Application;"
 private const val STARTUP_LAUNCHER_CLASS = "Lcom/pairip/StartupLauncher;"
 private const val OBJECT_CLASS = "Lcom/aantik/vmrunnerlogger/Object;"
+private const val OBJECT_PACKAGE_PREFIX = "Lcom/aantik/vmrunnerlogger/"
 private const val VMRUNNER_CLASS = "Lcom/pairip/VMRunner;"
 private const val STRING_TYPE = "Ljava/lang/String;"
 
@@ -165,7 +166,9 @@ private fun restoreStringUses(
     if (stringMap.isEmpty()) return
 
     classDefForEach { classDef ->
-        if (classDef.type.startsWith(PAIRIP_PREFIX) || classDef.type in RESTORE_SOURCE_CLASSES ||
+        if (classDef.type.startsWith(PAIRIP_PREFIX) ||
+            classDef.type.startsWith(OBJECT_PACKAGE_PREFIX) ||
+            classDef.type in RESTORE_SOURCE_CLASSES ||
             classDef.type in holderTypes
         ) return@classDefForEach
 
@@ -222,7 +225,7 @@ private fun removeApplicationPairipReferences(
 ) {
     classDefForEach { classDef ->
         if (classDef.type.startsWith(PAIRIP_PREFIX) ||
-            (hasObjectRestore && classDef.type == OBJECT_CLASS)
+            classDef.type.startsWith(OBJECT_PACKAGE_PREFIX)
         ) return@classDefForEach
 
         val mutableClass = mutableClassDefByOrNull(classDef.type) ?: return@classDefForEach
@@ -258,9 +261,7 @@ private fun removeApplicationPairipReferences(
 
                 if (ref is MethodReference &&
                     (ref.definingClass.startsWith(PAIRIP_PREFIX) ||
-                        (hasObjectRestore && ref.definingClass == OBJECT_CLASS &&
-                            ref.name == "launch" && ref.returnType == "V" &&
-                            ref.parameterTypes.isEmpty())) &&
+                        ref.definingClass.startsWith(OBJECT_PACKAGE_PREFIX)) &&
                     insn.opcode in INVOKE_OPCODES
                 ) {
                     if (ref.returnType != "V" && index + 1 < insns.size &&
@@ -277,7 +278,9 @@ private fun removeApplicationPairipReferences(
                     return@forEachIndexed
                 }
 
-                if (ref is FieldReference && ref.definingClass.startsWith(PAIRIP_PREFIX)) {
+                if (ref is FieldReference &&
+                    (ref.definingClass.startsWith(PAIRIP_PREFIX) ||
+                        ref.definingClass.startsWith(OBJECT_PACKAGE_PREFIX))) {
                     when (insn.opcode) {
                         in FIELD_GET_OPCODES -> {
                             val register = (insn as? OneRegisterInstruction)?.registerA
@@ -380,7 +383,7 @@ private fun isReferencedOutside(
 }
 
 @Suppress("unused")
-val removePairipPatch = bytecodePatch(
+val removePairipPatch = patch(
     name = "Remove pairip protection",
     description = "Restores Pairip strings and removes Pairip bytecode protection.",
     default = false,
@@ -413,21 +416,37 @@ val removePairipPatch = bytecodePatch(
         removeApplicationPairipReferences(hasObjectRestore)
 
         val pairipTypes = LinkedHashSet<String>()
+        val objectPackageTypes = LinkedHashSet<String>()
         classDefForEach { classDef ->
             if (classDef.type.startsWith(PAIRIP_PREFIX)) pairipTypes += classDef.type
+            if (classDef.type.startsWith(OBJECT_PACKAGE_PREFIX)) objectPackageTypes += classDef.type
         }
-        val canRemovePairip = pairipTypes.none { isReferencedOutside(it, pairipTypes) }
-        val canRemoveObject = hasObjectRestore && !isReferencedOutside(
-            OBJECT_CLASS,
-            if (canRemovePairip) pairipTypes else emptySet(),
-            includePairipClasses = !canRemovePairip,
-        )
+
+        val canRemoveBoth = pairipTypes.none {
+            isReferencedOutside(it, pairipTypes + objectPackageTypes)
+        } && objectPackageTypes.none {
+            isReferencedOutside(
+                it,
+                pairipTypes + objectPackageTypes,
+                includePairipClasses = true,
+            )
+        }
+        val canRemovePairip = canRemoveBoth || pairipTypes.none {
+            isReferencedOutside(it, pairipTypes)
+        }
+        val canRemoveObjectPackage = canRemoveBoth || objectPackageTypes.none {
+            isReferencedOutside(
+                it,
+                objectPackageTypes,
+                includePairipClasses = true,
+            )
+        }
 
         val removedRestoreSources = buildSet {
             if (canRemovePairip) addAll(pairipTypes)
-            if (canRemoveObject) add(OBJECT_CLASS)
+            if (canRemoveObjectPackage) addAll(objectPackageTypes)
         }
-        val removableHolders = if (canRemovePairip && (!hasObjectRestore || canRemoveObject)) {
+        val removableHolders = if (canRemovePairip && canRemoveObjectPackage) {
             dedicatedHolders.filterTo(LinkedHashSet()) {
                 !isReferencedOutside(
                     it,
@@ -441,7 +460,7 @@ val removePairipPatch = bytecodePatch(
 
         val typesToRemove = LinkedHashSet<String>()
         if (canRemovePairip) typesToRemove += pairipTypes
-        if (canRemoveObject) typesToRemove += OBJECT_CLASS
+        if (canRemoveObjectPackage) typesToRemove += objectPackageTypes
         typesToRemove += removableHolders
 
         val constCandidates = LinkedHashSet<String>()
@@ -475,7 +494,7 @@ val removePairipPatch = bytecodePatch(
             "pairip: restored ${stringMap.size} strings, removed $removed classes" +
                 if (constRemoved) " + 1 constant class" else "",
         )
-        if (!canRemovePairip || (hasObjectRestore && !canRemoveObject)) {
+        if (!canRemovePairip || !canRemoveObjectPackage) {
             logger.warning("pairip: kept classes that still have external type references")
         }
     }
