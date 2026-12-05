@@ -1,11 +1,13 @@
 package app.patches.pairip.sjshb57
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.extensions.InstructionExtensions.instructionsOrNull
 import app.morphe.patcher.extensions.InstructionExtensions.removeInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.removeInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.patch.classDefByOrNull
+import app.morphe.patcher.patch.classDefForEach
+import app.morphe.patcher.patch.mutableClassDefByOrNull
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.patch.removeClasses
 import com.android.tools.smali.dexlib2.AccessFlags
@@ -15,28 +17,23 @@ import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
+import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import java.util.logging.Logger
 
 /*
  * Remove pairip protection —— 纯 bytecode patch
- * 还原被 pairip 混淆/加固的字符串并清除 pairip 字节码保护，逻辑对照 string_restorer.py。
+ * 还原 Pairip 恢复的字符串，并清理 Pairip 字节码保护。
  *
- * 字符串来源（三种并存）：
- *   A. com.pairip.application.Application        const-string + sput-object 配对（扫整个类）
- *   B. com.pairip.StartupLauncher.restoreString  同 A 格式（只扫这一个方法，避开 restoreMethod）
- *   C. appkiller / ObjectLogger 风格             sget-object + const-string（A/B 没拿到时兜底）
+ * 字符串来源（三种结构可并存）：
+ *   A. com.pairip.application.Application
+ *   B. com.pairip.StartupLauncher
+ *   C. com.aantik.vmrunnerlogger.Object
  *
- * 流程：
- *   Step 1  收集字符串映射 + 占位类（1A = 来源 A/B，1B = 来源 C）
- *   Step 2  替换使用方：const/4|const/16 + sget-object → const-string
- *   Step 3  清空所有调用 VMRunner 的方法体
- *   Step 4  删除引用 Lcom/pairip/ 的指令（invoke / 字段访问）
- *   Step 5  删除被掏空、只剩 return-void 的 <clinit>
- *   Step 6  通过 Patcher 删除 API 删除 pairip 类 + 占位类及无引用常量类
+ * 只扫描以上恢复类，按目标字段类型区分 String 与 Method；Method 占位类由
+ * RestoreExtractedMethodsPatch 单独处理。
  *
- * Manifest：依赖 fixPairipManifestPatch（见 FixPairipManifestPatch.kt），Step 0 先记录壳
- *   com.pairip.application.Application 的父类，finalize 时把 <application android:name>
- *   还原为原 Application，并删除指向 com.pairip.* 的组件，避免类删除后启动闪退。
+ * 普通应用类只清理对 Pairip 保护代码的直接引用，不清空整个业务方法；
+ * Pairip 类内部调用不逐条改写，确认没有外部类型引用后再整体删除。
  */
 
 private val logger = Logger.getLogger("RemovePairip")
@@ -44,18 +41,49 @@ private val logger = Logger.getLogger("RemovePairip")
 private const val PAIRIP_PREFIX = "Lcom/pairip/"
 private const val APPLICATION_CLASS = "Lcom/pairip/application/Application;"
 private const val STARTUP_LAUNCHER_CLASS = "Lcom/pairip/StartupLauncher;"
+private const val OBJECT_CLASS = "Lcom/aantik/vmrunnerlogger/Object;"
 private const val VMRUNNER_CLASS = "Lcom/pairip/VMRunner;"
-private const val APPKILLER_METHOD = "appkiller"
-private const val OBJECTLOGGER_SIG = "/ObjectLogger;->logstring("
+private const val STRING_TYPE = "Ljava/lang/String;"
 
-// StartupLauncher 里只有 restoreString() 是纯字符串来源（同 Application 格式）；
-// restoreMethod() 是方法占位，绝不在这里碰，避免误收它的 Method 占位类。
-private const val RESTORE_STRING_METHOD = "restoreString"
+private val RESTORE_SOURCE_CLASSES = setOf(
+    APPLICATION_CLASS,
+    STARTUP_LAUNCHER_CLASS,
+    OBJECT_CLASS,
+)
 
-// 字符串映射的两个"纯字符串容器"来源：Application 整类 + StartupLauncher.restoreString()
-private val STRING_SOURCE_CLASSES = setOf(APPLICATION_CLASS, STARTUP_LAUNCHER_CLASS)
+private val STRING_OPCODES = setOf(
+    Opcode.CONST_STRING,
+    Opcode.CONST_STRING_JUMBO,
+)
 
-/** 把字符串转成 smali const-string 字面量（转义特殊字符） */
+private val INVOKE_OPCODES = setOf(
+    Opcode.INVOKE_VIRTUAL, Opcode.INVOKE_VIRTUAL_RANGE,
+    Opcode.INVOKE_SUPER, Opcode.INVOKE_SUPER_RANGE,
+    Opcode.INVOKE_DIRECT, Opcode.INVOKE_DIRECT_RANGE,
+    Opcode.INVOKE_STATIC, Opcode.INVOKE_STATIC_RANGE,
+    Opcode.INVOKE_INTERFACE, Opcode.INVOKE_INTERFACE_RANGE,
+)
+
+private val MOVE_RESULT_OPCODES = setOf(
+    Opcode.MOVE_RESULT,
+    Opcode.MOVE_RESULT_WIDE,
+    Opcode.MOVE_RESULT_OBJECT,
+)
+
+private val FIELD_GET_OPCODES = setOf(
+    Opcode.SGET, Opcode.SGET_WIDE, Opcode.SGET_OBJECT,
+    Opcode.SGET_BOOLEAN, Opcode.SGET_BYTE, Opcode.SGET_CHAR, Opcode.SGET_SHORT,
+    Opcode.IGET, Opcode.IGET_WIDE, Opcode.IGET_OBJECT,
+    Opcode.IGET_BOOLEAN, Opcode.IGET_BYTE, Opcode.IGET_CHAR, Opcode.IGET_SHORT,
+)
+
+private val FIELD_PUT_OPCODES = setOf(
+    Opcode.SPUT, Opcode.SPUT_WIDE, Opcode.SPUT_OBJECT,
+    Opcode.SPUT_BOOLEAN, Opcode.SPUT_BYTE, Opcode.SPUT_CHAR, Opcode.SPUT_SHORT,
+    Opcode.IPUT, Opcode.IPUT_WIDE, Opcode.IPUT_OBJECT,
+    Opcode.IPUT_BOOLEAN, Opcode.IPUT_BYTE, Opcode.IPUT_CHAR, Opcode.IPUT_SHORT,
+)
+
 private fun String.toSmaliLiteral(): String = buildString {
     for (c in this@toSmaliLiteral) when (c) {
         '\\' -> append("\\\\")
@@ -67,7 +95,15 @@ private fun String.toSmaliLiteral(): String = buildString {
     }
 }
 
-/** 按返回类型生成最小返回指令（用于清空方法体） */
+private fun com.android.tools.smali.dexlib2.iface.Method.isOnlyReturnVoid(): Boolean {
+    val insns = implementation?.instructions?.toList() ?: return false
+    return insns.size == 1 && insns[0].opcode == Opcode.RETURN_VOID
+}
+
+private fun methodKey(method: com.android.tools.smali.dexlib2.iface.Method): String =
+    "${method.name}(${method.parameterTypes.joinToString("") { it.toString() }})${method.returnType}"
+
+/** 按返回类型生成最小返回指令，保持与原版 VMRunner 清理逻辑一致。 */
 private fun minimalReturnFor(returnType: String): String = when (returnType) {
     "V" -> "return-void"
     "Z", "B", "C", "S", "I", "F" -> "const/4 v0, 0x0\nreturn v0"
@@ -75,26 +111,278 @@ private fun minimalReturnFor(returnType: String): String = when (returnType) {
     else -> "const/4 v0, 0x0\nreturn-object v0"
 }
 
-/** 方法体是否只有一条 return-void（被清空的空方法） */
-private fun com.android.tools.smali.dexlib2.iface.Method.isOnlyReturnVoid(): Boolean {
-    val insns = implementation?.instructions?.toList() ?: return false
-    return insns.size == 1 && insns[0].opcode == Opcode.RETURN_VOID
+/**
+ * 从三个指定恢复类中统一提取 String。
+ * 只接受 const-string(/jumbo) 紧邻 sput-object，且目标字段确实为 String 的赋值。
+ * Method 字段写入不会进入 String 映射或 String holder 集合。
+ */
+private fun collectStringRestores():
+    Pair<Map<String, String>, Set<String>> {
+    val values = LinkedHashMap<String, String>()
+    val holders = LinkedHashSet<String>()
+
+    classDefForEach { classDef ->
+        if (classDef.type !in RESTORE_SOURCE_CLASSES) return@classDefForEach
+
+        classDef.methods.forEach { method ->
+            val insns = method.instructionsOrNull?.toList() ?: return@forEach
+            insns.forEachIndexed { index, insn ->
+                if (insn.opcode !in STRING_OPCODES || index + 1 >= insns.size)
+                    return@forEachIndexed
+
+                val stringRef = (insn as? ReferenceInstruction)?.reference as? StringReference
+                    ?: return@forEachIndexed
+                val write = insns[index + 1]
+                if (write.opcode != Opcode.SPUT_OBJECT) return@forEachIndexed
+                val valueRegister = (insn as? OneRegisterInstruction)?.registerA
+                    ?: return@forEachIndexed
+                val targetRegister = (write as? OneRegisterInstruction)?.registerA
+                    ?: return@forEachIndexed
+                if (valueRegister != targetRegister) return@forEachIndexed
+
+                val field = (write as? ReferenceInstruction)?.reference as? FieldReference
+                    ?: return@forEachIndexed
+                if (field.type != STRING_TYPE) return@forEachIndexed
+
+                val key = field.toString()
+                val oldValue = values.putIfAbsent(key, stringRef.string)
+                if (oldValue != null && oldValue != stringRef.string) {
+                    throw IllegalStateException("Conflicting Pairip string values for $key")
+                }
+                holders += field.definingClass
+            }
+        }
+    }
+
+    return values to holders
 }
 
-/** 指令是否引用 Lcom/pairip/（invoke 调用或字段访问） */
-private fun isPairipRef(insn: com.android.tools.smali.dexlib2.iface.instruction.Instruction): Boolean {
-    val ref = (insn as? ReferenceInstruction)?.reference ?: return false
-    return when (ref) {
-        is MethodReference -> ref.definingClass.startsWith(PAIRIP_PREFIX)
-        is FieldReference -> ref.definingClass.startsWith(PAIRIP_PREFIX)
-        else -> false
+/** 把已知字符串字段的 sget-object 使用点还原为 const-string。 */
+private fun restoreStringUses(
+    stringMap: Map<String, String>,
+    holderTypes: Set<String>,
+) {
+    if (stringMap.isEmpty()) return
+
+    classDefForEach { classDef ->
+        if (classDef.type.startsWith(PAIRIP_PREFIX) || classDef.type in RESTORE_SOURCE_CLASSES ||
+            classDef.type in holderTypes
+        ) return@classDefForEach
+
+        classDef.methods.forEach methods@{ method ->
+            val insns = method.instructionsOrNull?.toList() ?: return@methods
+            val edits = ArrayList<Triple<Int, Int, String>>()
+
+            insns.forEachIndexed { index, insn ->
+                if (insn.opcode != Opcode.SGET_OBJECT || index == 0) return@forEachIndexed
+                val field = (insn as? ReferenceInstruction)?.reference as? FieldReference
+                    ?: return@forEachIndexed
+                val value = stringMap[field.toString()] ?: return@forEachIndexed
+                val previous = insns[index - 1]
+                if (previous.opcode != Opcode.CONST_4 && previous.opcode != Opcode.CONST_16)
+                    return@forEachIndexed
+
+                val register = (insn as OneRegisterInstruction).registerA
+                if ((previous as? OneRegisterInstruction)?.registerA != register)
+                    return@forEachIndexed
+                edits += Triple(
+                    index - 1,
+                    index,
+                    "const-string/jumbo v$register, \"${value.toSmaliLiteral()}\"",
+                )
+            }
+
+            if (edits.isEmpty()) return@methods
+            val mutableClass = mutableClassDefByOrNull(classDef.type) ?: return@methods
+            val mutableMethod = mutableClass.methods.firstOrNull {
+                methodKey(it) == methodKey(method)
+            } ?: return@methods
+
+            edits.sortedByDescending { it.second }.forEach { (constIndex, sgetIndex, smali) ->
+                mutableMethod.replaceInstruction(sgetIndex, smali)
+                mutableMethod.removeInstruction(constIndex)
+            }
+        }
     }
+}
+
+/** 为被移除的非 void 调用结果生成零值；超出可编码寄存器范围时返回 null。 */
+private fun defaultResultInstruction(opcode: Opcode, register: Int): String? {
+    if (register > 255) return null
+    return when (opcode) {
+        Opcode.MOVE_RESULT_WIDE -> "const-wide/16 v$register, 0x0"
+        Opcode.MOVE_RESULT, Opcode.MOVE_RESULT_OBJECT -> "const/16 v$register, 0x0"
+        else -> null
+    }
+}
+
+/** 清理普通应用类对 Pairip 保护代码的直接方法/字段引用。 */
+private fun removeApplicationPairipReferences(
+    hasObjectRestore: Boolean,
+) {
+    classDefForEach { classDef ->
+        if (classDef.type.startsWith(PAIRIP_PREFIX) ||
+            (hasObjectRestore && classDef.type == OBJECT_CLASS)
+        ) return@classDefForEach
+
+        val mutableClass = mutableClassDefByOrNull(classDef.type) ?: return@classDefForEach
+        mutableClass.methods.toList().forEach { method ->
+            val insns = method.instructionsOrNull?.toList() ?: return@forEach
+
+            val hasVirtualizedInvoke = insns.any { insn ->
+                if (insn.opcode != Opcode.INVOKE_STATIC &&
+                    insn.opcode != Opcode.INVOKE_STATIC_RANGE
+                ) return@any false
+                val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference
+                    ?: return@any false
+                val isVmRunnerInvoke = ref.definingClass == VMRUNNER_CLASS
+                val isObjectInvoke = hasObjectRestore && ref.definingClass == OBJECT_CLASS &&
+                    ref.name == "invoke" && ref.returnType == "Ljava/lang/Object;" &&
+                    ref.parameterTypes.map { it.toString() } ==
+                    listOf("Ljava/lang/String;", "[Ljava/lang/Object;")
+                isVmRunnerInvoke || isObjectInvoke
+            }
+
+            if (hasVirtualizedInvoke) {
+                val count = method.instructionsOrNull?.count() ?: 0
+                method.removeInstructions(0, count)
+                method.addInstructions(0, minimalReturnFor(method.returnType))
+                return@forEach
+            }
+
+            val remove = LinkedHashSet<Int>()
+            val replacements = LinkedHashMap<Int, String>()
+
+            insns.forEachIndexed { index, insn ->
+                val ref = (insn as? ReferenceInstruction)?.reference ?: return@forEachIndexed
+
+                if (ref is MethodReference &&
+                    (ref.definingClass.startsWith(PAIRIP_PREFIX) ||
+                        (hasObjectRestore && ref.definingClass == OBJECT_CLASS &&
+                            ref.name == "launch" && ref.returnType == "V" &&
+                            ref.parameterTypes.isEmpty())) &&
+                    insn.opcode in INVOKE_OPCODES
+                ) {
+                    if (ref.returnType != "V" && index + 1 < insns.size &&
+                        insns[index + 1].opcode in MOVE_RESULT_OPCODES
+                    ) {
+                        val moveResult = insns[index + 1]
+                        val register = (moveResult as? OneRegisterInstruction)?.registerA
+                            ?: return@forEachIndexed
+                        val replacement = defaultResultInstruction(moveResult.opcode, register)
+                            ?: return@forEachIndexed
+                        replacements[index + 1] = replacement
+                    }
+                    remove += index
+                    return@forEachIndexed
+                }
+
+                if (ref is FieldReference && ref.definingClass.startsWith(PAIRIP_PREFIX)) {
+                    when (insn.opcode) {
+                        in FIELD_GET_OPCODES -> {
+                            val register = (insn as? OneRegisterInstruction)?.registerA
+                                ?: return@forEachIndexed
+                            if (register > 255) return@forEachIndexed
+                            replacements[index] = if (ref.type == "J" || ref.type == "D") {
+                                "const-wide/16 v$register, 0x0"
+                            } else {
+                                "const/16 v$register, 0x0"
+                            }
+                        }
+                        in FIELD_PUT_OPCODES -> remove += index
+                        else -> Unit
+                    }
+                }
+            }
+
+            replacements.forEach { (index, smali) -> method.replaceInstruction(index, smali) }
+            remove.sortedDescending().forEach { index -> method.removeInstruction(index) }
+        }
+
+        val emptyClinit = mutableClass.methods.firstOrNull {
+            it.name == "<clinit>" && it.isOnlyReturnVoid()
+        }
+        if (emptyClinit != null) mutableClass.methods.remove(emptyClinit)
+    }
+}
+
+/** 检查字符串 holder 是否只承载已恢复的 String 字段。 */
+private fun isDedicatedStringHolder(
+    type: String,
+    mappedFields: Set<String>,
+): Boolean {
+    val classDef = classDefByOrNull(type) ?: return false
+    if (classDef.instanceFields.any()) return false
+    if (classDef.staticFields.none()) return false
+    if (classDef.staticFields.any { it.type != STRING_TYPE || it.toString() !in mappedFields })
+        return false
+    return classDef.methods.all { it.name == "<clinit>" }
+}
+
+/** 检查其他类是否仍引用目标类型，避免删除后留下悬空引用。 */
+private fun isReferencedOutside(
+    type: String,
+    ignoredTypes: Set<String>,
+    includePairipClasses: Boolean = false,
+): Boolean {
+    fun String.referencesType(): Boolean = this == type || contains(type)
+
+    var referenced = false
+    classDefForEach { classDef ->
+        if (referenced || classDef.type == type || classDef.type in ignoredTypes ||
+            (!includePairipClasses && classDef.type.startsWith(PAIRIP_PREFIX))
+        ) return@classDefForEach
+
+        if (classDef.superclass?.referencesType() == true ||
+            classDef.interfaces.any { it.referencesType() } ||
+            classDef.annotations.any { it.toString().contains(type) } ||
+            classDef.fields.any { field ->
+                field.type.referencesType() || field.annotations.any { it.toString().contains(type) } ||
+                    field.initialValue?.toString()?.contains(type) == true
+            } ||
+            classDef.methods.any { method ->
+                method.returnType.referencesType() ||
+                    method.parameterTypes.any { it.toString().referencesType() } ||
+                    method.annotations.any { it.toString().contains(type) } ||
+                    method.parameters.any { parameter ->
+                        parameter.annotations.any { it.toString().contains(type) }
+                    } ||
+                    method.implementation?.tryBlocks?.any { tryBlock ->
+                        tryBlock.exceptionHandlers.any { handler ->
+                            handler.exceptionType?.referencesType() == true
+                        }
+                    } == true
+            }
+        ) {
+            referenced = true
+            return@classDefForEach
+        }
+
+        classDef.methods.forEach { method ->
+            method.instructionsOrNull?.forEach instructionLoop@{ insn ->
+                val ref = (insn as? ReferenceInstruction)?.reference
+                val match = when (ref) {
+                    is FieldReference -> ref.definingClass == type || ref.type.referencesType()
+                    is MethodReference -> ref.definingClass == type ||
+                        ref.returnType.referencesType() ||
+                        ref.parameterTypes.any { it.toString().referencesType() }
+                    is TypeReference -> ref.type.referencesType()
+                    else -> ref?.toString()?.contains(type) == true
+                }
+                if (match) {
+                    referenced = true
+                    return@instructionLoop
+                }
+            }
+        }
+    }
+    return referenced
 }
 
 @Suppress("unused")
 val removePairipPatch = bytecodePatch(
     name = "Remove pairip protection",
-    description = "Restores obfuscated strings and removes pairip bytecode protection.",
+    description = "Restores Pairip strings and removes Pairip bytecode protection.",
     default = false,
 ) {
     dependsOn(
@@ -103,220 +391,92 @@ val removePairipPatch = bytecodePatch(
     )
 
     execute {
-        // ── Step 0: 在删除 pairip 类之前记录壳 Application 的父类（即原 Application）
         resolveOriginalApplication(APPLICATION_CLASS)
 
-        val stringMap = HashMap<String, String>()          // 占位字段 → 原字符串
-        val placeholderClasses = HashSet<String>()          // 待删除的占位类
+        val (stringMap, stringHolderTypes) = collectStringRestores()
+        val mappedStringFields = stringMap.keys
+        val dedicatedHolders = stringHolderTypes.filterTo(LinkedHashSet()) {
+            isDedicatedStringHolder(it, mappedStringFields)
+        }
 
-        // ── Step 1A: 来源 A/B —— Application 整类 + StartupLauncher.restoreString()
-        //    · 所有 sput-object 的目标类 → 占位类
-        //    · const-string 紧跟 sput-object → 字符串映射
-        //    （restoreMethod() 里 const-string 后面跟的是 invoke-static，不相邻，自动排除）
+        restoreStringUses(stringMap, dedicatedHolders)
+
+        val objectRestoreClass = classDefByOrNull(OBJECT_CLASS)
+        val hasObjectRestore = objectRestoreClass?.methods?.any {
+            it.name == "restore" && it.returnType == "V" && it.parameterTypes.isEmpty() &&
+                it.implementation != null
+        } == true && objectRestoreClass.methods.any {
+            it.name == "launch" && it.returnType == "V" && it.parameterTypes.isEmpty() &&
+                it.implementation != null
+        }
+
+        removeApplicationPairipReferences(hasObjectRestore)
+
+        val pairipTypes = LinkedHashSet<String>()
         classDefForEach { classDef ->
-            if (classDef.type !in STRING_SOURCE_CLASSES) return@classDefForEach
-            classDef.methods.forEach methods@{ method ->
-                if (classDef.type == STARTUP_LAUNCHER_CLASS && method.name != RESTORE_STRING_METHOD)
-                    return@methods
-                val insns = method.instructionsOrNull?.toList() ?: return@methods
-                insns.forEachIndexed { i, insn ->
-                    if (insn.opcode == Opcode.SPUT_OBJECT) {
-                        val ref = (insn as ReferenceInstruction).reference
-                        if (ref is FieldReference) placeholderClasses += ref.definingClass
-                    }
-                    if (insn.opcode == Opcode.CONST_STRING && i + 1 < insns.size) {
-                        val next = insns[i + 1]
-                        if (next.opcode == Opcode.SPUT_OBJECT) {
-                            val value = ((insn as ReferenceInstruction).reference as StringReference).string
-                            val fieldRef = (next as ReferenceInstruction).reference.toString()
-                            stringMap[fieldRef] = value
-                        }
-                    }
-                }
+            if (classDef.type.startsWith(PAIRIP_PREFIX)) pairipTypes += classDef.type
+        }
+        val canRemovePairip = pairipTypes.none { isReferencedOutside(it, pairipTypes) }
+        val canRemoveObject = hasObjectRestore && !isReferencedOutside(
+            OBJECT_CLASS,
+            if (canRemovePairip) pairipTypes else emptySet(),
+            includePairipClasses = !canRemovePairip,
+        )
+
+        val removedRestoreSources = buildSet {
+            if (canRemovePairip) addAll(pairipTypes)
+            if (canRemoveObject) add(OBJECT_CLASS)
+        }
+        val removableHolders = if (canRemovePairip && (!hasObjectRestore || canRemoveObject)) {
+            dedicatedHolders.filterTo(LinkedHashSet()) {
+                !isReferencedOutside(
+                    it,
+                    removedRestoreSources + dedicatedHolders,
+                    includePairipClasses = !canRemovePairip,
+                )
             }
-            placeholderClasses += classDef.type
+        } else {
+            emptySet()
         }
 
-        // ── Step 1B: 来源 C —— appkiller / ObjectLogger 风格（仅当 A/B 没拿到时兜底）
-        //    模式：sget-object FIELD … const-string "VALUE"（FIELD 在前 VALUE 在后，宽松配对）
-        if (stringMap.isEmpty()) {
-            classDefForEach { classDef ->
-                val relevantMethods = classDef.methods.filter { method ->
-                    val insns = method.instructionsOrNull ?: return@filter false
-                    val isAppkiller = method.name == APPKILLER_METHOD &&
-                            method.returnType == "V" && method.parameterTypes.isEmpty()
-                    val hasLogger = insns.any { insn ->
-                        insn.opcode == Opcode.INVOKE_VIRTUAL &&
-                                (insn as? ReferenceInstruction)?.reference?.toString()
-                                    ?.contains(OBJECTLOGGER_SIG) == true
-                    }
-                    isAppkiller || hasLogger
-                }
-                if (relevantMethods.isEmpty()) return@classDefForEach
-                relevantMethods.forEach { method ->
-                    var pendingField: String? = null
-                    method.instructions.forEach { insn ->
-                        when (insn.opcode) {
-                            Opcode.SGET_OBJECT -> {
-                                val ref = (insn as ReferenceInstruction).reference
-                                if (ref is FieldReference && ref.type == "Ljava/lang/String;")
-                                    pendingField = ref.toString()
-                            }
-                            Opcode.CONST_STRING -> pendingField?.let { field ->
-                                val value = ((insn as ReferenceInstruction).reference as StringReference).string
-                                stringMap[field] = value
-                                placeholderClasses += field.substringBefore("->")
-                                pendingField = null
-                            }
-                            else -> Unit
-                        }
-                    }
-                }
-                placeholderClasses += classDef.type
-            }
-        }
+        val typesToRemove = LinkedHashSet<String>()
+        if (canRemovePairip) typesToRemove += pairipTypes
+        if (canRemoveObject) typesToRemove += OBJECT_CLASS
+        typesToRemove += removableHolders
 
-        logger.info("pairip: ${stringMap.size} strings, ${placeholderClasses.size} placeholder classes")
-
-        // ── Step 2: 替换使用方
-        //    模式：const/4|const/16 + sget-object FIELD(in stringMap)
-        //    → 把 sget-object 换成 const-string（沿用 sget 的寄存器），并删掉前面那条垃圾 const
-        if (stringMap.isNotEmpty()) {
-            classDefForEach { classDef ->
-                if (classDef.type.startsWith(PAIRIP_PREFIX)) return@classDefForEach
-                if (classDef.type in placeholderClasses) return@classDefForEach
-                classDef.methods.forEach methods@{ method ->
-                    val insns = method.instructionsOrNull?.toList() ?: return@methods
-                    val edits = ArrayList<Triple<Int, Int, String>>()
-                    insns.forEachIndexed { index, insn ->
-                        if (insn.opcode != Opcode.SGET_OBJECT) return@forEachIndexed
-                        val fieldRef = (insn as ReferenceInstruction).reference.toString()
-                        val value = stringMap[fieldRef] ?: return@forEachIndexed
-                        if (index == 0) return@forEachIndexed
-                        val prev = insns[index - 1]
-                        if (prev.opcode != Opcode.CONST_4 && prev.opcode != Opcode.CONST_16)
-                            return@forEachIndexed
-                        val reg = (insn as OneRegisterInstruction).registerA
-                        edits += Triple(index - 1, index, "const-string v$reg, \"${value.toSmaliLiteral()}\"")
-                    }
-                    if (edits.isEmpty()) return@methods
-                    val mutableClass = mutableClassDefByOrNull(classDef.type) ?: return@methods
-                    val mutableMethod = mutableClass.methods.firstOrNull { m ->
-                        m.name == method.name &&
-                                m.returnType == method.returnType &&
-                                m.parameterTypes.map { it.toString() } ==
-                                method.parameterTypes.map { it.toString() }
-                    } ?: return@methods
-                    edits.sortedByDescending { it.second }.forEach { (constIndex, sgetIndex, smali) ->
-                        mutableMethod.replaceInstruction(sgetIndex, smali)
-                        mutableMethod.removeInstruction(constIndex)
-                    }
-                }
-            }
-        }
-
-        // ── Step 3 / 4 / 5：对每个非 pairip 类按顺序处理
-        //    Step 3 清空调用 VMRunner 的方法体（改成最小返回）
-        //    Step 4 删除引用 Lcom/pairip/ 的指令（invoke / 字段访问）
-        //    Step 5 删除被掏空、只剩 return-void 的空 <clinit>
-        //    顺序不可换：先清 VMRunner / 删 pairip 指令，clinit 才可能变空，最后才判空删除。
-        classDefForEach { classDef ->
-            if (classDef.type.startsWith(PAIRIP_PREFIX)) return@classDefForEach
-
-            val vmrunnerTargets = classDef.methods.filter { method ->
-                method.instructionsOrNull?.any { insn ->
-                    insn.opcode == Opcode.INVOKE_STATIC &&
-                            (insn as? ReferenceInstruction)?.reference?.toString()
-                                ?.contains(VMRUNNER_CLASS) == true
-                } == true
-            }
-            val hasPairipRef = classDef.methods.any { method ->
-                method.instructionsOrNull?.any { isPairipRef(it) } == true
-            }
-            val hasExistingEmptyClinit = classDef.methods.any { m ->
-                m.name == "<clinit>" && m.isOnlyReturnVoid()
-            }
-            if (vmrunnerTargets.isEmpty() && !hasPairipRef && !hasExistingEmptyClinit)
-                return@classDefForEach
-
-            val mutableClass = mutableClassDefByOrNull(classDef.type) ?: return@classDefForEach
-
-            // Step 3: 清空调 VMRunner 的方法体
-            vmrunnerTargets.forEach { method ->
-                val mutableMethod = mutableClass.methods.firstOrNull { m ->
-                    m.name == method.name &&
-                            m.returnType == method.returnType &&
-                            m.parameterTypes.map { it.toString() } ==
-                            method.parameterTypes.map { it.toString() }
-                } ?: return@forEach
-                val count = mutableMethod.instructions.size
-                mutableMethod.removeInstructions(0, count)
-                mutableMethod.addInstructions(0, minimalReturnFor(method.returnType))
-            }
-
-            // Step 4: 删除引用 Lcom/pairip/ 的指令
-            if (hasPairipRef) {
-                mutableClass.methods.forEach { method ->
-                    val insns = method.instructionsOrNull?.toList() ?: return@forEach
-                    val toRemove = ArrayList<Int>()
-                    insns.forEachIndexed { index, insn -> if (isPairipRef(insn)) toRemove += index }
-                    toRemove.sortedDescending().forEach { method.removeInstruction(it) }
-                }
-            }
-
-            // Step 5: 删除只剩 return-void 的空 <clinit>
-            //         只删“只有一条 return-void”的，有真实初始化逻辑的 clinit 绝不动
-            val emptyClinit = mutableClass.methods.firstOrNull { m ->
-                m.name == "<clinit>" && m.isOnlyReturnVoid()
-            }
-            if (emptyClinit != null) mutableClass.methods.remove(emptyClinit)
-        }
-
-        // ── Step 6 / 7：收集要删除的类
-        //    Step 6  pairip 类 + 占位类 → 直接删
-        //    Step 7  pairip 整数常量类候选：super 为 Object、无注解、无任何方法、无实例字段、
-        //            仅 static final int 字段且数量 ≥ 2、类名末段为 ≥24 位纯小写乱码；
-        //            再经下面的零引用扫描确认后删（最多一个）
-        val typesToRemove = HashSet<String>()
         val constCandidates = LinkedHashSet<String>()
         classDefForEach { classDef ->
-            // Step 6
-            if (classDef.type.startsWith(PAIRIP_PREFIX) || classDef.type in placeholderClasses) {
-                typesToRemove += classDef.type
-                return@classDefForEach
-            }
-            // Step 7 候选
+            if (classDef.type in typesToRemove) return@classDefForEach
             if (classDef.superclass != "Ljava/lang/Object;") return@classDefForEach
-            if (classDef.annotations.any()) return@classDefForEach
-            if (classDef.methods.any()) return@classDefForEach
-            if (classDef.instanceFields.any()) return@classDefForEach
+            if (classDef.annotations.any() || classDef.methods.any() || classDef.instanceFields.any())
+                return@classDefForEach
+
             val simpleName = classDef.type.substringAfterLast('/').removeSuffix(";")
-            if (simpleName.length < 24 || !simpleName.all { it in 'a'..'z' }) return@classDefForEach
-            val staticFields = classDef.staticFields.toList()
-            if (staticFields.size < 2) return@classDefForEach
-            val allFinalIntStatic = staticFields.all { f ->
-                f.type == "I" &&
-                        AccessFlags.FINAL.isSet(f.accessFlags) &&
-                        AccessFlags.STATIC.isSet(f.accessFlags)
-            }
-            if (allFinalIntStatic) constCandidates += classDef.type
+            if (simpleName.length < 24 || !simpleName.all { it in 'a'..'z' })
+                return@classDefForEach
+
+            val fields = classDef.staticFields.toList()
+            if (fields.size < 2) return@classDefForEach
+            if (fields.all {
+                    it.type == "I" &&
+                        AccessFlags.FINAL.isSet(it.accessFlags) &&
+                        AccessFlags.STATIC.isSet(it.accessFlags)
+                }) constCandidates += classDef.type
         }
 
-        if (constCandidates.isNotEmpty()) {
-            classDefForEach { classDef ->
-                if (constCandidates.isEmpty()) return@classDefForEach
-                classDef.methods.forEach { m ->
-                    m.instructionsOrNull?.forEach { insn ->
-                        val refText = (insn as? ReferenceInstruction)?.reference?.toString() ?: return@forEach
-                        constCandidates.removeAll { type -> refText.contains(type) }
-                    }
-                }
-            }
+        constCandidates.removeAll {
+            isReferencedOutside(it, emptySet(), includePairipClasses = !canRemovePairip)
         }
 
         val removed = removeClasses(typesToRemove)
         val constRemoved = constCandidates.firstOrNull()?.let { removeClasses(it) > 0 } == true
 
-        logger.info("pairip: removed $removed classes" + if (constRemoved) " + 1 const class" else "")
+        logger.info(
+            "pairip: restored ${stringMap.size} strings, removed $removed classes" +
+                if (constRemoved) " + 1 constant class" else "",
+        )
+        if (!canRemovePairip || (hasObjectRestore && !canRemoveObject)) {
+            logger.warning("pairip: kept classes that still have external type references")
+        }
     }
 }
