@@ -12,7 +12,7 @@
     },
     {
       "name": "Remove pairip protection",
-      "description": "Restores obfuscated strings and removes pairip bytecode protection.",
+      "description": "Restores Pairip strings and removes Pairip bytecode protection.",
       "default": false,
       "category": null,
       "compatiblePackages": null,
