@@ -1,15 +1,15 @@
 ## [1.12.2](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.0...v1.12.2) (2026-12-07)
 
-✨ New Features
+### ✨ New Features
 
 * Expose all six patches in Morphe Manager.
 * Allow "Fix pairip manifest" and "Remove pairip resources" to be selected independently.
 
-🐛 Bug Fixes
+### 🐛 Bug Fixes
 
 * Support alphanumeric call-wrapper suffixes used by newer Pairip versions while maintaining compatibility with older numeric suffixes.
 
-🔧 Improvements
+### 🔧 Improvements
 
 * Refactor patch dependencies to resolve the original Application before removing Pairip classes.
 * Move Application resolution into a dedicated dependency patch.
@@ -17,12 +17,12 @@
 * Improve patch names and descriptions.
 * Clean up redundant source code comments and formatting.
 
-📚 Documentation
+### 📚 Documentation
 
 * Update README and PATCHES.md to reflect all six available patches.
 * Improve patch usage instructions and dependency explanations.
 
-⚙️ CI & Maintenance
+### ⚙️ CI & Maintenance
 
 * Include "refactor" commits in automatically generated changelogs.
 
