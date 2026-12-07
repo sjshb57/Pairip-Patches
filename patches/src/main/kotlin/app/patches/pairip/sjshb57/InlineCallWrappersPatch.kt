@@ -1,4 +1,3 @@
-
 package app.patches.pairip.sjshb57
 
 import app.morphe.patcher.patch.classDefByOrNull
