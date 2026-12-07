@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.12.0",
+  "version": "1.12.1",
   "patches": [
     {
       "name": "Fix pairip manifest",
@@ -36,7 +36,7 @@
     },
     {
       "name": "Restore extracted methods",
-      "description": "Inlines methods hidden in $c<number> helper classes back into the host class, then removes unused helper and reflection method-holder classes.",
+      "description": "Inlines methods hidden in $c<number> helper classes back into the host class, then removes those helper and reflection method-holder classes.",
       "default": false,
       "category": null,
       "compatiblePackages": null,
