@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.12.1",
+  "version": "1.12.2",
   "patches": [
     {
       "name": "Fix pairip manifest",
@@ -12,7 +12,7 @@
     },
     {
       "name": "Inline pairip call wrappers",
-      "description": "Inlines pairip's static call-wrapper stubs ($<number>) back into their call sites and removes the stubs.",
+      "description": "Inlines Pairip's static call-wrapper stubs with numeric or alphanumeric suffixes and removes the stubs.",
       "default": false,
       "category": null,
       "compatiblePackages": null,

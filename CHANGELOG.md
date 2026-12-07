@@ -1,3 +1,9 @@
+## [1.12.2](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.1...v1.12.2) (2026-12-07)
+
+### 🔧 Improvements
+
+* 优化代码 ([e56e816](https://github.com/sjshb57/Pairip-Patches/commit/e56e816a1e6befe5e8e4900bf88616ebfac51cd8))
+
 ## [1.12.1](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.0...v1.12.1) (2026-12-07)
 
 ### 🐛 Bug Fixes
