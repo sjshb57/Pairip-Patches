@@ -1,5 +1,6 @@
 package app.patches.pairip.sjshb57
 
+import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.patch.classDefForEach
 import app.morphe.patcher.patch.mutableClassDefByOrNull
 import app.morphe.patcher.patch.patch
@@ -19,7 +20,7 @@ import java.util.logging.Logger
  *   1. 识别 <主类>$c<数字> 辅助类，把其中的 static 抽离方法搬回主类（替换主类里的反射桩）
  *   2. 替换桩前记录桩引用的 Method 占位类（反射容器，随机混淆名）
  *   3. 使用 Patcher 删除 API 删除已还原的 $c 辅助类
- *   4. 删除 Method 占位类（仅当全 app 已无 sget-object 残留引用它，避免悬空）
+ *   4. 仅删除无外部引用的辅助类及专用 Method 占位类
  *
  * 识别：只看类名形如 <主类>$c<数字>。还原时要求主类有对应桩（方法体含 reflect Method.invoke）
  * 才动手——既是替换桩的必要前提，也挡住类名误判：没有反射桩的类不会被清理。
@@ -65,15 +66,16 @@ val restoreExtractedMethodsPatch = patch(
             if (!nameLooksExtracted(classDef.type)) return@classDefForEach
             val hostType = hostTypeOf(classDef.type)
 
-            val extractedMethod = classDef.methods.firstOrNull { m ->
-                AccessFlags.STATIC.isSet(m.accessFlags) && m.implementation != null
+            val extractedMethod = classDef.methods.singleOrNull { m ->
+                AccessFlags.STATIC.isSet(m.accessFlags) && m.implementation != null &&
+                    m.parameterTypes.firstOrNull()?.toString() == hostType
             } ?: return@classDefForEach
 
-            val hostClass = mutableClassDefByOrNull(hostType) ?: return@classDefForEach
-
+            val originalHost = classDefByOrNull(hostType) ?: return@classDefForEach
             val hostParams = extractedMethod.parameterTypes.map { it.toString() }.drop(1)
 
-            val stub = hostClass.methods.firstOrNull { m ->
+            val originalStub = originalHost.methods.firstOrNull { m ->
+                !AccessFlags.STATIC.isSet(m.accessFlags) &&
                 m.name == extractedMethod.name &&
                         m.returnType == extractedMethod.returnType &&
                         m.parameterTypes.map { it.toString() } == hostParams &&
@@ -81,6 +83,12 @@ val restoreExtractedMethodsPatch = patch(
                             (insn as? ReferenceInstruction)
                                 ?.reference?.toString()?.contains(REFLECT_INVOKE) == true
                         } == true
+            } ?: return@classDefForEach
+
+            val hostClass = mutableClassDefByOrNull(hostType) ?: return@classDefForEach
+            val stub = hostClass.methods.firstOrNull { it == originalStub ||
+                (it.name == originalStub.name && it.returnType == originalStub.returnType &&
+                    it.parameterTypes.map { p -> p.toString() } == hostParams)
             } ?: return@classDefForEach
 
             stub.implementation?.instructions?.forEach { insn ->
@@ -108,24 +116,16 @@ val restoreExtractedMethodsPatch = patch(
             restoredHostTypes += hostType
         }
 
-        // ── 2) 删除已还原的 $c 辅助类
-        val removed = removeClasses(restoredTypes)
-
-        // ── 3) 删 Method 占位类：仅当全 app 已无 sget-object 残留引用它的字段
-        val stillReferenced = HashSet<String>()
-        classDefForEach { cd ->
-            cd.methods.forEach { m ->
-                m.implementation?.instructions?.forEach { insn ->
-                    if (insn.opcode == Opcode.SGET_OBJECT) {
-                        val ref = (insn as? ReferenceInstruction)?.reference
-                        if (ref is FieldReference && ref.definingClass in methodHolderTypes)
-                            stillReferenced += ref.definingClass
-                    }
-                }
-            }
+        // 仅删除没有剩余外部引用的辅助类和专用 Method 容器。
+        val dedicatedHolders = methodHolderTypes.filterTo(LinkedHashSet()) { type ->
+            val holder = classDefByOrNull(type) ?: return@filterTo false
+            holder.instanceFields.none() && holder.staticFields.any() &&
+                holder.staticFields.all { it.type == METHOD_TYPE } &&
+                holder.methods.all { it.name == "<clinit>" }
         }
-        val unusedHolders = methodHolderTypes - stillReferenced
-        val holders = removeClasses(unusedHolders)
+        val removable = unreferencedClassSubset(restoredTypes + dedicatedHolders)
+        val removed = removeClasses(restoredTypes.intersect(removable))
+        val holders = removeClasses(dedicatedHolders.intersect(removable))
 
         logger.info("restored ${restoredTypes.size} methods, removed $removed helper + $holders method-holder classes")
     }

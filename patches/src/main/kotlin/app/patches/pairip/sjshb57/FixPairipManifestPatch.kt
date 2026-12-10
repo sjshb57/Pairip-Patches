@@ -105,52 +105,54 @@ val fixPairipManifestPatch = patch(
     }
 
     finalize {
-        resourceXml("AndroidManifest.xml").use { xml ->
-            val root = xml.root
-            val packageName = root.attribute("package") ?: ""
-            val application = root.children("application").firstOrNull() ?: run {
-                originalApplicationType = null
-                return@use
-            }
-
-            fun XmlElement.isPairipAttr(attr: String): Boolean {
-                val v = attribute(attr) ?: return false
-                return v.isNotEmpty() && resolveClassName(v, packageName).startsWith(PAIRIP_JAVA_PREFIX)
-            }
-
-            if (application.isPairipAttr("android:name")) {
-                val original = originalApplicationType ?: throw PatchException(
-                    "AndroidManifest.xml uses pairip application " +
-                        "\"${application.attribute("android:name")}\" but the original Application " +
-                        "class could not be determined.",
-                )
-                if (original == ANDROID_APPLICATION || original.startsWith("Lcom/pairip/")) {
-                    application.removeAttribute("android:name")
-                    logger.info("pairip: manifest application name removed (default android.app.Application)")
-                } else {
-                    val javaName = dexTypeToJava(original)
-                    application.setAttribute("android:name", javaName)
-                    logger.info("pairip: manifest application name -> $javaName")
+        try {
+            resourceXml("AndroidManifest.xml").use { xml ->
+                val root = xml.root
+                val packageName = root.attribute("package") ?: ""
+                val application = root.children("application").firstOrNull() ?: run {
+                    originalApplicationType = null
+                    return@use
                 }
-            }
 
-            listOf("android:appComponentFactory", "android:backupAgent").forEach { attr ->
-                if (application.isPairipAttr(attr)) {
-                    logger.info("pairip: manifest removed $attr=${application.attribute(attr)}")
-                    application.removeAttribute(attr)
+                fun XmlElement.isPairipAttr(attr: String): Boolean {
+                    val v = attribute(attr) ?: return false
+                    return v.isNotEmpty() && resolveClassName(v, packageName).startsWith(PAIRIP_JAVA_PREFIX)
                 }
-            }
 
-            COMPONENT_TAGS.forEach { tag ->
-                xml.elements(tag).toList()
-                    .filter { it.isPairipAttr("android:name") || it.isPairipAttr("android:targetActivity") }
-                    .forEach { element ->
-                        logger.info("pairip: manifest removed <$tag ${element.attribute("android:name")}>")
-                        element.remove()
+                if (application.isPairipAttr("android:name")) {
+                    val original = originalApplicationType ?: throw PatchException(
+                        "AndroidManifest.xml uses pairip application " +
+                            "\"${application.attribute("android:name")}\" but the original Application " +
+                            "class could not be determined.",
+                    )
+                    if (original == ANDROID_APPLICATION || original.startsWith("Lcom/pairip/")) {
+                        application.removeAttribute("android:name")
+                        logger.info("pairip: manifest application name removed (default android.app.Application)")
+                    } else {
+                        val javaName = dexTypeToJava(original)
+                        application.setAttribute("android:name", javaName)
+                        logger.info("pairip: manifest application name -> $javaName")
                     }
-            }
-        }
+                }
 
-        originalApplicationType = null
+                listOf("android:appComponentFactory", "android:backupAgent").forEach { attr ->
+                    if (application.isPairipAttr(attr)) {
+                        logger.info("pairip: manifest removed $attr=${application.attribute(attr)}")
+                        application.removeAttribute(attr)
+                    }
+                }
+
+                COMPONENT_TAGS.forEach { tag ->
+                    xml.elements(tag).toList()
+                        .filter { it.isPairipAttr("android:name") || it.isPairipAttr("android:targetActivity") }
+                        .forEach { element ->
+                            logger.info("pairip: manifest removed <$tag ${element.attribute("android:name")}>")
+                            element.remove()
+                        }
+                }
+            }
+        } finally {
+            originalApplicationType = null
+        }
     }
 }

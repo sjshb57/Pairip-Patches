@@ -32,7 +32,7 @@ import java.util.logging.Logger
  * 只扫描以上恢复类，按目标字段类型区分 String 与 Method；Method 占位类由
  * RestoreExtractedMethodsPatch 单独处理。
  *
- * 普通应用类只清理对 Pairip 保护代码的直接引用，不清空整个业务方法；
+ * 普通应用类按实际引用修改；虚拟化方法使用最小返回，其余方法保留业务指令。
  * Pairip 类内部调用不逐条改写，确认没有外部类型引用后再整体删除。
  */
 
@@ -224,9 +224,12 @@ private fun removeApplicationPairipReferences(
             classDef.type.startsWith(OBJECT_PACKAGE_PREFIX)
         ) return@classDefForEach
 
-        val mutableClass = mutableClassDefByOrNull(classDef.type) ?: return@classDefForEach
-        mutableClass.methods.toList().forEach { method ->
+        classDef.methods.toList().forEach { method ->
             val insns = method.instructionsOrNull?.toList() ?: return@forEach
+
+            fun mutableMethod() = mutableClassDefByOrNull(classDef.type)?.methods?.firstOrNull {
+                methodKey(it) == methodKey(method)
+            }
 
             val hasVirtualizedInvoke = insns.any { insn ->
                 if (insn.opcode != Opcode.INVOKE_STATIC &&
@@ -243,9 +246,13 @@ private fun removeApplicationPairipReferences(
             }
 
             if (hasVirtualizedInvoke) {
-                val count = method.instructionsOrNull?.count() ?: 0
-                method.removeInstructions(0, count)
-                method.addInstructions(0, minimalReturnFor(method.returnType))
+                val mutable = mutableMethod() ?: return@forEach
+                val count = mutable.instructionsOrNull?.count() ?: 0
+                mutable.removeInstructions(0, count)
+                mutable.addInstructions(0, minimalReturnFor(method.returnType))
+                if (mutable.name == "<clinit>" && mutable.isOnlyReturnVoid()) {
+                    mutableClassDefByOrNull(classDef.type)?.methods?.remove(mutable)
+                }
                 return@forEach
             }
 
@@ -294,14 +301,15 @@ private fun removeApplicationPairipReferences(
                 }
             }
 
-            replacements.forEach { (index, smali) -> method.replaceInstruction(index, smali) }
-            remove.sortedDescending().forEach { index -> method.removeInstruction(index) }
-        }
+            if (replacements.isEmpty() && remove.isEmpty()) return@forEach
+            val mutable = mutableMethod() ?: return@forEach
+            replacements.forEach { (index, smali) -> mutable.replaceInstruction(index, smali) }
+            remove.sortedDescending().forEach { index -> mutable.removeInstruction(index) }
 
-        val emptyClinit = mutableClass.methods.firstOrNull {
-            it.name == "<clinit>" && it.isOnlyReturnVoid()
+            if (mutable.name == "<clinit>" && mutable.isOnlyReturnVoid()) {
+                mutableClassDefByOrNull(classDef.type)?.methods?.remove(mutable)
+            }
         }
-        if (emptyClinit != null) mutableClass.methods.remove(emptyClinit)
     }
 }
 
@@ -319,7 +327,7 @@ private fun isDedicatedStringHolder(
 }
 
 /** 检查其他类是否仍引用目标类型，避免删除后留下悬空引用。 */
-private fun isReferencedOutside(
+internal fun isReferencedOutside(
     type: String,
     ignoredTypes: Set<String>,
     includePairipClasses: Boolean = false,
@@ -440,13 +448,7 @@ val removePairipPatch = patch(
             if (canRemoveObjectPackage) addAll(objectPackageTypes)
         }
         val removableHolders = if (canRemovePairip && canRemoveObjectPackage) {
-            dedicatedHolders.filterTo(LinkedHashSet()) {
-                !isReferencedOutside(
-                    it,
-                    removedRestoreSources + dedicatedHolders,
-                    includePairipClasses = false,
-                )
-            }
+            unreferencedClassSubset(dedicatedHolders, removedRestoreSources)
         } else {
             emptySet()
         }
@@ -477,7 +479,7 @@ val removePairipPatch = patch(
         }
 
         constCandidates.removeAll {
-            isReferencedOutside(it, emptySet(), includePairipClasses = !canRemovePairip)
+            isReferencedOutside(it, typesToRemove, includePairipClasses = true)
         }
 
         val removed = removeClasses(typesToRemove)
