@@ -38,4 +38,29 @@ class ClassReferenceIndexTest {
         assertTrue(index.isReferencedOutside("A", emptySet()))
         assertEquals(setOf("A"), index.removableSubset(setOf("A"), setOf("Removed")))
     }
+
+    @Test
+    fun deferredCandidatesCanBeRemovedAfterTheirExternalReferencesDisappear() {
+        val helpers = setOf("Helper")
+        val holders = setOf("HolderA", "HolderB")
+        val candidates = helpers + holders
+        val initial = ClassReferenceIndex(
+            mapOf("HolderA" to setOf("RestoreSource"), "HolderB" to setOf("HolderA")),
+        )
+        val removed = initial.removableSubset(candidates)
+        assertEquals(helpers, removed)
+
+        val pending = candidates - removed
+        val final = ClassReferenceIndex(mapOf("HolderB" to setOf("HolderA")))
+        assertEquals(holders, final.removableSubset(pending))
+    }
+
+    @Test
+    fun deferredCandidatesRemainWhenTheirExternalReferencesSurvive() {
+        val candidates = setOf("Helper", "Holder")
+        val index = ClassReferenceIndex(mapOf("Holder" to setOf("External")))
+        val removed = index.removableSubset(candidates)
+        assertEquals(setOf("Helper"), removed)
+        assertEquals(emptySet(), index.removableSubset(candidates - removed))
+    }
 }

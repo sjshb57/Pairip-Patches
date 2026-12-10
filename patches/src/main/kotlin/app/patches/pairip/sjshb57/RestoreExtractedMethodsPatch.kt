@@ -19,7 +19,7 @@ import java.util.logging.Logger
  * 流程：
  *   1. 识别 <主类>$c<数字> 辅助类，把其中的 static 抽离方法搬回主类（替换主类里的反射桩）
  *   2. 替换桩前记录桩引用的 Method 占位类（反射容器，随机混淆名）
- *   3. 使用 Patcher 删除 API 删除无外部引用的辅助类及专用 Method 占位类
+ *   3. 立即删除无外部引用的候选类，其余候选在 finalize 阶段重新检查
  *
  * 识别：只看类名形如 <主类>$c<数字>。还原时要求主类有对应桩（方法体含 reflect Method.invoke）
  * 才动手——既是替换桩的必要前提，也挡住类名误判：没有反射桩的类不会被清理。
@@ -36,6 +36,38 @@ private const val METHOD_TYPE = "Ljava/lang/reflect/Method;"
 
 /** 已还原的主类，供转发桩补丁限定处理范围。 */
 internal val restoredHostTypes = mutableSetOf<String>()
+
+/** 记录本次还原的候选类及实际删除数量。 */
+private class ExtractedClassCleanup(
+    private val helpers: MutableSet<String>,
+    private val holders: MutableSet<String>,
+) {
+    private val restoredCount = helpers.size
+    private var removedHelpers = 0
+    private var removedHolders = 0
+
+    fun removeUnreferenced() {
+        val candidates = helpers + holders
+        if (candidates.isEmpty()) return
+
+        val removable = classReferenceIndex(candidates).removableSubset(candidates)
+        val removableHelpers = helpers.intersect(removable)
+        val removableHolders = holders.intersect(removable)
+
+        removedHelpers += removeClasses(removableHelpers)
+        removedHolders += removeClasses(removableHolders)
+        helpers.removeAll(removableHelpers)
+        holders.removeAll(removableHolders)
+    }
+
+    fun logResult() {
+        logger.info("restored $restoredCount methods, removed $removedHelpers helper + $removedHolders method-holder classes")
+        val retained = helpers.size + holders.size
+        if (retained > 0) {
+            logger.info("kept $retained extracted or method-holder classes with remaining references")
+        }
+    }
+}
 
 /** 判断是否为 "<主类>$c<数字>;" 辅助类。 */
 private fun nameLooksExtracted(type: String): Boolean {
@@ -55,7 +87,10 @@ val restoreExtractedMethodsPatch = patch(
     description = $$"Inlines methods hidden in $c<number> helper classes back into the host class, then removes those helper and reflection method-holder classes.",
     default = false,
 ) {
+    var cleanup: ExtractedClassCleanup? = null
+
     execute {
+        cleanup = null
         restoredHostTypes.clear()
         val restoredTypes = LinkedHashSet<String>()
         val methodHolderTypes = LinkedHashSet<String>()
@@ -122,11 +157,21 @@ val restoreExtractedMethodsPatch = patch(
                 holder.staticFields.all { it.type == METHOD_TYPE } &&
                 holder.methods.all { it.name == "<clinit>" }
         }
-        val candidates = restoredTypes + dedicatedHolders
-        val removable = classReferenceIndex(candidates).removableSubset(candidates)
-        val removed = removeClasses(restoredTypes.intersect(removable))
-        val holders = removeClasses(dedicatedHolders.intersect(removable))
+        cleanup = ExtractedClassCleanup(restoredTypes, dedicatedHolders).also {
+            it.removeUnreferenced()
+        }
+    }
 
-        logger.info("restored ${restoredTypes.size} methods, removed $removed helper + $holders method-holder classes")
+    finalize {
+        try {
+            cleanup?.let {
+                // 其他补丁可能已清除之前阻止删除的引用。
+                it.removeUnreferenced()
+                it.logResult()
+            }
+        } finally {
+            cleanup = null
+            restoredHostTypes.clear()
+        }
     }
 }

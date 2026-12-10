@@ -300,7 +300,10 @@ private fun removeApplicationPairipReferences(
                 }
             }
 
-            if (replacements.isEmpty() && remove.isEmpty()) return@forEach
+            val emptyClinit = method.name == "<clinit>" &&
+                insns.singleOrNull()?.opcode == Opcode.RETURN_VOID
+            if (replacements.isEmpty() && remove.isEmpty() && !emptyClinit) return@forEach
+
             val mutable = mutableMethod() ?: return@forEach
             replacements.forEach { (index, smali) -> mutable.replaceInstruction(index, smali) }
             remove.sortedDescending().forEach { index -> mutable.removeInstruction(index) }
