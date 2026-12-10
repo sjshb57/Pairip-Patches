@@ -1,3 +1,9 @@
+## [1.12.3-dev.2](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.3-dev.1...v1.12.3-dev.2) (2026-12-10)
+
+### 🐛 Bug Fixes
+
+* Recheck deferred class cleanup and remove empty initializers ([974cd80](https://github.com/sjshb57/Pairip-Patches/commit/974cd8036cb33e4aac2aebafa0d15ab8d7bb1f88))
+
 ## [1.12.3-dev.1](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.2...v1.12.3-dev.1) (2026-12-10)
 
 ### 🔧 Improvements
