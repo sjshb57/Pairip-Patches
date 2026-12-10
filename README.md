@@ -14,7 +14,7 @@
 
 ## ✨ 简介
 
-这是一套基于 **Morphe Patcher** 的纯字节码补丁,专注于**还原被 pairip 加固或代码抽离的 Android 应用**。
+这是一套基于 **Morphe Patcher** 的字节码与资源补丁,专注于**还原被 pairip 加固或代码抽离的 Android 应用**。
 
 所有补丁在打包阶段直接处理 DEX 字节码和必要的 APK 资源,**无需 root、无需 Termux、无需运行任何脚本**——只要把补丁源加到 Morphe Manager,选好 APK 一键打包即可。
 
@@ -44,7 +44,7 @@ https://github.com/sjshb57/Pairip-Patches
 ## 🧩 包含的补丁
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.12.2](https://github.com/sjshb57/Pairip-Patches/releases/tag/v1.12.2)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`main`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**6 patches** across **0 apps**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
+> **[v1.12.3-dev.2](https://github.com/sjshb57/Pairip-Patches/releases/tag/v1.12.3-dev.2)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**6 patches** across **0 apps**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
 | # | App | Patches | Version | Package |
 |---|---|---|---|---|
@@ -52,7 +52,7 @@ https://github.com/sjshb57/Pairip-Patches
 <!-- PATCHES_END -->
 
 > [!TIP]
-> 默认情况下,**前五个补丁建议勾选**(开箱即用),`Strip debug info` 为可选项需手动勾选。
+> 所有补丁默认不启用,请按目标应用的实际结构选择。`Strip debug info` 为可选项。
 
 ### 📌 补丁原理详解
 
@@ -97,8 +97,8 @@ https://github.com/sjshb57/Pairip-Patches
 
 - **识别**:类名形如 `<主类>$c<数字>`,且主类存在对应的反射桩(方法体含 `Method.invoke`)才还原——类名负责“不漏”,桩验证负责“不误伤”,正常的 Kotlin 内部类没有桩会自动跳过
 - 将抽离方法体**原样搬回**主类对应方法,替换掉原本的 `Method.invoke` 反射桩,并保留原方法注解(如 `@Nullable`)
-- 还原完成后**删除已处理的 `$c` 辅助类**
-- **删除反射 `Method` 占位类**(带残留引用检查:仍被 `sget-object` 引用的保留,避免悬空)
+- 还原完成后**删除无剩余外部引用的 `$c` 辅助类**
+- **删除无剩余外部引用的专用反射 `Method` 占位类**
 
 </details>
 
@@ -109,9 +109,9 @@ https://github.com/sjshb57/Pairip-Patches
 
 针对 pairip 把普通调用(`invoke-virtual` / `invoke-static` 等)包装成 `static synthetic` 转发桩、调用点改成 `invoke-static` 调桩的保护方式:
 
-- **识别**:从已还原的方法体出发,扫调用点的 `invoke-static` 目标——名字带 `$<数字>` 后缀、定义在本 app、且桩体是纯转发结构(唯一一条真实 `invoke` + 可选 `move-result` + `return`)三者皆满足才认定为桩
+- **识别**:从已还原的方法体出发,扫调用点的 `invoke-static` 目标——名字带数字或字母数字混合后缀、定义在本 app、且桩体是纯转发结构(唯一一条真实 `invoke` + 可选 `move-result` + `return`)三者皆满足才认定为桩
 - **内联**:把调用点的 `invoke-static {寄存器}, 桩` 还原成桩里那条真实调用 `invoke-XXX {同一寄存器}, 真实目标`,**寄存器完全不动**
-- 全部调用点替换完后**删除桩方法**
+- 处理限定范围内的调用点后,仅删除没有剩余静态 DEX 方法引用的桩方法
 - **限定范围**:仅处理上一补丁还原过的主类(依赖 `Restore extracted methods`),正常类一律不碰
 
 </details>

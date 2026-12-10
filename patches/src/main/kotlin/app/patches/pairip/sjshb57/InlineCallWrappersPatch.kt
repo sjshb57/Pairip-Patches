@@ -32,7 +32,7 @@ import java.util.logging.Logger
  *   - opcode 取桩体真实调用的类别（virtual/super/direct/static/interface），range 与否由调用点格式决定
  *     （调用点 35c → 非 range，调用点 3rc → range）。
  *
- * 删桩：所有调用点替换完（第一遍已找全所有含桩调用的类），按桩定义类删掉桩方法。
+ * 删桩：仅删除全局指令扫描中没有剩余静态方法引用的桩。
  *
  * 依赖：建立在补丁二把 $c 抽离方法还原回正常方法体之后才有意义，故排在补丁二之后。
  */
@@ -151,8 +151,11 @@ val inlineCallWrappersPatch = patch(
             }
         }
 
+        // 处理范围外的调用点、方法句柄或注解可能仍引用转发方法。
+        val referenced = referencedMethods(usedWrappers)
+
         var removed = 0
-        usedWrappers.groupBy { it.definingClass }.forEach { (classType, refs) ->
+        (usedWrappers - referenced).groupBy { it.definingClass }.forEach { (classType, refs) ->
             val mutableClass = mutableClassDefByOrNull(classType) ?: return@forEach
             refs.forEach { ref ->
                 val stub = mutableClass.methods.firstOrNull { m ->

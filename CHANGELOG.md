@@ -1,3 +1,20 @@
+## [1.12.3-dev.2](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.3-dev.1...v1.12.3-dev.2) (2026-12-10)
+
+### 🐛 Bug Fixes
+
+* Recheck deferred class cleanup and remove empty initializers ([974cd80](https://github.com/sjshb57/Pairip-Patches/commit/974cd8036cb33e4aac2aebafa0d15ab8d7bb1f88))
+
+## [1.12.3-dev.1](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.2...v1.12.3-dev.1) (2026-12-10)
+
+### 🔧 Improvements
+
+* Index static DEX references and add cleanup regression tests ([8c1b83a](https://github.com/sjshb57/Pairip-Patches/commit/8c1b83ab9ff79274eaa3ddfa5a8016177d392f35))
+
+### 🐛 Bug Fixes
+
+* Avoid unnecessary mutable classes and guard reference cleanup ([51b3e3a](https://github.com/sjshb57/Pairip-Patches/commit/51b3e3a5bb24fc845356082bd81e6b48cc8e6011))
+* Migrate Morphe dependencies and restore dev releases ([a1c156d](https://github.com/sjshb57/Pairip-Patches/commit/a1c156d8bbd8abb7d339ba0ebfef9a7245c5269b))
+
 ## [1.12.2](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.0...v1.12.2) (2026-12-07)
 
 ### ✨ New Features

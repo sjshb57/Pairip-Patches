@@ -17,7 +17,6 @@ import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
-import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import java.util.logging.Logger
 
 /*
@@ -32,7 +31,7 @@ import java.util.logging.Logger
  * 只扫描以上恢复类，按目标字段类型区分 String 与 Method；Method 占位类由
  * RestoreExtractedMethodsPatch 单独处理。
  *
- * 普通应用类只清理对 Pairip 保护代码的直接引用，不清空整个业务方法；
+ * 普通应用类按实际引用修改；虚拟化方法使用最小返回，其余方法保留业务指令。
  * Pairip 类内部调用不逐条改写，确认没有外部类型引用后再整体删除。
  */
 
@@ -224,9 +223,12 @@ private fun removeApplicationPairipReferences(
             classDef.type.startsWith(OBJECT_PACKAGE_PREFIX)
         ) return@classDefForEach
 
-        val mutableClass = mutableClassDefByOrNull(classDef.type) ?: return@classDefForEach
-        mutableClass.methods.toList().forEach { method ->
+        classDef.methods.toList().forEach { method ->
             val insns = method.instructionsOrNull?.toList() ?: return@forEach
+
+            fun mutableMethod() = mutableClassDefByOrNull(classDef.type)?.methods?.firstOrNull {
+                methodKey(it) == methodKey(method)
+            }
 
             val hasVirtualizedInvoke = insns.any { insn ->
                 if (insn.opcode != Opcode.INVOKE_STATIC &&
@@ -243,9 +245,13 @@ private fun removeApplicationPairipReferences(
             }
 
             if (hasVirtualizedInvoke) {
-                val count = method.instructionsOrNull?.count() ?: 0
-                method.removeInstructions(0, count)
-                method.addInstructions(0, minimalReturnFor(method.returnType))
+                val mutable = mutableMethod() ?: return@forEach
+                val count = mutable.instructionsOrNull?.count() ?: 0
+                mutable.removeInstructions(0, count)
+                mutable.addInstructions(0, minimalReturnFor(method.returnType))
+                if (mutable.name == "<clinit>" && mutable.isOnlyReturnVoid()) {
+                    mutableClassDefByOrNull(classDef.type)?.methods?.remove(mutable)
+                }
                 return@forEach
             }
 
@@ -294,14 +300,18 @@ private fun removeApplicationPairipReferences(
                 }
             }
 
-            replacements.forEach { (index, smali) -> method.replaceInstruction(index, smali) }
-            remove.sortedDescending().forEach { index -> method.removeInstruction(index) }
-        }
+            val emptyClinit = method.name == "<clinit>" &&
+                insns.singleOrNull()?.opcode == Opcode.RETURN_VOID
+            if (replacements.isEmpty() && remove.isEmpty() && !emptyClinit) return@forEach
 
-        val emptyClinit = mutableClass.methods.firstOrNull {
-            it.name == "<clinit>" && it.isOnlyReturnVoid()
+            val mutable = mutableMethod() ?: return@forEach
+            replacements.forEach { (index, smali) -> mutable.replaceInstruction(index, smali) }
+            remove.sortedDescending().forEach { index -> mutable.removeInstruction(index) }
+
+            if (mutable.name == "<clinit>" && mutable.isOnlyReturnVoid()) {
+                mutableClassDefByOrNull(classDef.type)?.methods?.remove(mutable)
+            }
         }
-        if (emptyClinit != null) mutableClass.methods.remove(emptyClinit)
     }
 }
 
@@ -316,65 +326,6 @@ private fun isDedicatedStringHolder(
     if (classDef.staticFields.any { it.type != STRING_TYPE || it.toString() !in mappedFields })
         return false
     return classDef.methods.all { it.name == "<clinit>" }
-}
-
-/** 检查其他类是否仍引用目标类型，避免删除后留下悬空引用。 */
-private fun isReferencedOutside(
-    type: String,
-    ignoredTypes: Set<String>,
-    includePairipClasses: Boolean = false,
-): Boolean {
-    fun String.referencesType(): Boolean = this == type || contains(type)
-
-    var referenced = false
-    classDefForEach { classDef ->
-        if (referenced || classDef.type == type || classDef.type in ignoredTypes ||
-            (!includePairipClasses && classDef.type.startsWith(PAIRIP_PREFIX))
-        ) return@classDefForEach
-
-        if (classDef.superclass?.referencesType() == true ||
-            classDef.interfaces.any { it.referencesType() } ||
-            classDef.annotations.any { it.toString().contains(type) } ||
-            classDef.fields.any { field ->
-                field.type.referencesType() || field.annotations.any { it.toString().contains(type) } ||
-                    field.initialValue?.toString()?.contains(type) == true
-            } ||
-            classDef.methods.any { method ->
-                method.returnType.referencesType() ||
-                    method.parameterTypes.any { it.toString().referencesType() } ||
-                    method.annotations.any { it.toString().contains(type) } ||
-                    method.parameters.any { parameter ->
-                        parameter.annotations.any { it.toString().contains(type) }
-                    } ||
-                    method.implementation?.tryBlocks?.any { tryBlock ->
-                        tryBlock.exceptionHandlers.any { handler ->
-                            handler.exceptionType?.referencesType() == true
-                        }
-                    } == true
-            }
-        ) {
-            referenced = true
-            return@classDefForEach
-        }
-
-        classDef.methods.forEach { method ->
-            method.instructionsOrNull?.forEach instructionLoop@{ insn ->
-                val match = when (val ref = (insn as? ReferenceInstruction)?.reference) {
-                    is FieldReference -> ref.definingClass == type || ref.type.referencesType()
-                    is MethodReference -> ref.definingClass == type ||
-                        ref.returnType.referencesType() ||
-                        ref.parameterTypes.any { it.toString().referencesType() }
-                    is TypeReference -> ref.type.referencesType()
-                    else -> ref?.toString()?.contains(type) == true
-                }
-                if (match) {
-                    referenced = true
-                    return@instructionLoop
-                }
-            }
-        }
-    }
-    return referenced
 }
 
 @Suppress("unused")
@@ -415,50 +366,8 @@ val removePairipPatch = patch(
             if (classDef.type.startsWith(OBJECT_PACKAGE_PREFIX)) objectPackageTypes += classDef.type
         }
 
-        val canRemoveBoth = pairipTypes.none {
-            isReferencedOutside(it, pairipTypes + objectPackageTypes)
-        } && objectPackageTypes.none {
-            isReferencedOutside(
-                it,
-                pairipTypes + objectPackageTypes,
-                includePairipClasses = true,
-            )
-        }
-        val canRemovePairip = canRemoveBoth || pairipTypes.none {
-            isReferencedOutside(it, pairipTypes)
-        }
-        val canRemoveObjectPackage = canRemoveBoth || objectPackageTypes.none {
-            isReferencedOutside(
-                it,
-                objectPackageTypes,
-                includePairipClasses = true,
-            )
-        }
-
-        val removedRestoreSources = buildSet {
-            if (canRemovePairip) addAll(pairipTypes)
-            if (canRemoveObjectPackage) addAll(objectPackageTypes)
-        }
-        val removableHolders = if (canRemovePairip && canRemoveObjectPackage) {
-            dedicatedHolders.filterTo(LinkedHashSet()) {
-                !isReferencedOutside(
-                    it,
-                    removedRestoreSources + dedicatedHolders,
-                    includePairipClasses = false,
-                )
-            }
-        } else {
-            emptySet()
-        }
-
-        val typesToRemove = LinkedHashSet<String>()
-        if (canRemovePairip) typesToRemove += pairipTypes
-        if (canRemoveObjectPackage) typesToRemove += objectPackageTypes
-        typesToRemove += removableHolders
-
         val constCandidates = LinkedHashSet<String>()
         classDefForEach { classDef ->
-            if (classDef.type in typesToRemove) return@classDefForEach
             if (classDef.superclass != "Ljava/lang/Object;") return@classDefForEach
             if (classDef.annotations.any() || classDef.methods.any() || classDef.instanceFields.any())
                 return@classDefForEach
@@ -476,8 +385,37 @@ val removePairipPatch = patch(
                 }) constCandidates += classDef.type
         }
 
+        val references = classReferenceIndex(
+            pairipTypes + objectPackageTypes + dedicatedHolders + constCandidates,
+        )
+        val protectionTypes = pairipTypes + objectPackageTypes
+        val canRemoveBoth = protectionTypes.none {
+            references.isReferencedOutside(it, protectionTypes)
+        }
+        val canRemovePairip = canRemoveBoth || pairipTypes.none {
+            references.isReferencedOutside(it, pairipTypes)
+        }
+        val canRemoveObjectPackage = canRemoveBoth || objectPackageTypes.none {
+            references.isReferencedOutside(it, objectPackageTypes)
+        }
+
+        val removedRestoreSources = buildSet {
+            if (canRemovePairip) addAll(pairipTypes)
+            if (canRemoveObjectPackage) addAll(objectPackageTypes)
+        }
+        val removableHolders = if (canRemovePairip && canRemoveObjectPackage) {
+            references.removableSubset(dedicatedHolders, removedRestoreSources)
+        } else {
+            emptySet()
+        }
+
+        val typesToRemove = LinkedHashSet<String>()
+        if (canRemovePairip) typesToRemove += pairipTypes
+        if (canRemoveObjectPackage) typesToRemove += objectPackageTypes
+        typesToRemove += removableHolders
+
         constCandidates.removeAll {
-            isReferencedOutside(it, emptySet(), includePairipClasses = !canRemovePairip)
+            it in typesToRemove || references.isReferencedOutside(it, typesToRemove)
         }
 
         val removed = removeClasses(typesToRemove)
