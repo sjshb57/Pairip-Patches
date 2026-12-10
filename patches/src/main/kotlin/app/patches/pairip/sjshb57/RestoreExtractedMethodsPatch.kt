@@ -19,8 +19,7 @@ import java.util.logging.Logger
  * 流程：
  *   1. 识别 <主类>$c<数字> 辅助类，把其中的 static 抽离方法搬回主类（替换主类里的反射桩）
  *   2. 替换桩前记录桩引用的 Method 占位类（反射容器，随机混淆名）
- *   3. 使用 Patcher 删除 API 删除已还原的 $c 辅助类
- *   4. 仅删除无外部引用的辅助类及专用 Method 占位类
+ *   3. 使用 Patcher 删除 API 删除无外部引用的辅助类及专用 Method 占位类
  *
  * 识别：只看类名形如 <主类>$c<数字>。还原时要求主类有对应桩（方法体含 reflect Method.invoke）
  * 才动手——既是替换桩的必要前提，也挡住类名误判：没有反射桩的类不会被清理。
@@ -123,7 +122,8 @@ val restoreExtractedMethodsPatch = patch(
                 holder.staticFields.all { it.type == METHOD_TYPE } &&
                 holder.methods.all { it.name == "<clinit>" }
         }
-        val removable = unreferencedClassSubset(restoredTypes + dedicatedHolders)
+        val candidates = restoredTypes + dedicatedHolders
+        val removable = classReferenceIndex(candidates).removableSubset(candidates)
         val removed = removeClasses(restoredTypes.intersect(removable))
         val holders = removeClasses(dedicatedHolders.intersect(removable))
 

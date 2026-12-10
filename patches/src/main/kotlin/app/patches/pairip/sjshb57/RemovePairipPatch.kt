@@ -17,7 +17,6 @@ import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
-import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import java.util.logging.Logger
 
 /*
@@ -326,65 +325,6 @@ private fun isDedicatedStringHolder(
     return classDef.methods.all { it.name == "<clinit>" }
 }
 
-/** 检查其他类是否仍引用目标类型，避免删除后留下悬空引用。 */
-internal fun isReferencedOutside(
-    type: String,
-    ignoredTypes: Set<String>,
-    includePairipClasses: Boolean = false,
-): Boolean {
-    fun String.referencesType(): Boolean = this == type || contains(type)
-
-    var referenced = false
-    classDefForEach { classDef ->
-        if (referenced || classDef.type == type || classDef.type in ignoredTypes ||
-            (!includePairipClasses && classDef.type.startsWith(PAIRIP_PREFIX))
-        ) return@classDefForEach
-
-        if (classDef.superclass?.referencesType() == true ||
-            classDef.interfaces.any { it.referencesType() } ||
-            classDef.annotations.any { it.toString().contains(type) } ||
-            classDef.fields.any { field ->
-                field.type.referencesType() || field.annotations.any { it.toString().contains(type) } ||
-                    field.initialValue?.toString()?.contains(type) == true
-            } ||
-            classDef.methods.any { method ->
-                method.returnType.referencesType() ||
-                    method.parameterTypes.any { it.toString().referencesType() } ||
-                    method.annotations.any { it.toString().contains(type) } ||
-                    method.parameters.any { parameter ->
-                        parameter.annotations.any { it.toString().contains(type) }
-                    } ||
-                    method.implementation?.tryBlocks?.any { tryBlock ->
-                        tryBlock.exceptionHandlers.any { handler ->
-                            handler.exceptionType?.referencesType() == true
-                        }
-                    } == true
-            }
-        ) {
-            referenced = true
-            return@classDefForEach
-        }
-
-        classDef.methods.forEach { method ->
-            method.instructionsOrNull?.forEach instructionLoop@{ insn ->
-                val match = when (val ref = (insn as? ReferenceInstruction)?.reference) {
-                    is FieldReference -> ref.definingClass == type || ref.type.referencesType()
-                    is MethodReference -> ref.definingClass == type ||
-                        ref.returnType.referencesType() ||
-                        ref.parameterTypes.any { it.toString().referencesType() }
-                    is TypeReference -> ref.type.referencesType()
-                    else -> ref?.toString()?.contains(type) == true
-                }
-                if (match) {
-                    referenced = true
-                    return@instructionLoop
-                }
-            }
-        }
-    }
-    return referenced
-}
-
 @Suppress("unused")
 val removePairipPatch = patch(
     name = "Remove pairip protection",
@@ -423,44 +363,8 @@ val removePairipPatch = patch(
             if (classDef.type.startsWith(OBJECT_PACKAGE_PREFIX)) objectPackageTypes += classDef.type
         }
 
-        val canRemoveBoth = pairipTypes.none {
-            isReferencedOutside(it, pairipTypes + objectPackageTypes)
-        } && objectPackageTypes.none {
-            isReferencedOutside(
-                it,
-                pairipTypes + objectPackageTypes,
-                includePairipClasses = true,
-            )
-        }
-        val canRemovePairip = canRemoveBoth || pairipTypes.none {
-            isReferencedOutside(it, pairipTypes)
-        }
-        val canRemoveObjectPackage = canRemoveBoth || objectPackageTypes.none {
-            isReferencedOutside(
-                it,
-                objectPackageTypes,
-                includePairipClasses = true,
-            )
-        }
-
-        val removedRestoreSources = buildSet {
-            if (canRemovePairip) addAll(pairipTypes)
-            if (canRemoveObjectPackage) addAll(objectPackageTypes)
-        }
-        val removableHolders = if (canRemovePairip && canRemoveObjectPackage) {
-            unreferencedClassSubset(dedicatedHolders, removedRestoreSources)
-        } else {
-            emptySet()
-        }
-
-        val typesToRemove = LinkedHashSet<String>()
-        if (canRemovePairip) typesToRemove += pairipTypes
-        if (canRemoveObjectPackage) typesToRemove += objectPackageTypes
-        typesToRemove += removableHolders
-
         val constCandidates = LinkedHashSet<String>()
         classDefForEach { classDef ->
-            if (classDef.type in typesToRemove) return@classDefForEach
             if (classDef.superclass != "Ljava/lang/Object;") return@classDefForEach
             if (classDef.annotations.any() || classDef.methods.any() || classDef.instanceFields.any())
                 return@classDefForEach
@@ -478,8 +382,37 @@ val removePairipPatch = patch(
                 }) constCandidates += classDef.type
         }
 
+        val references = classReferenceIndex(
+            pairipTypes + objectPackageTypes + dedicatedHolders + constCandidates,
+        )
+        val protectionTypes = pairipTypes + objectPackageTypes
+        val canRemoveBoth = protectionTypes.none {
+            references.isReferencedOutside(it, protectionTypes)
+        }
+        val canRemovePairip = canRemoveBoth || pairipTypes.none {
+            references.isReferencedOutside(it, pairipTypes)
+        }
+        val canRemoveObjectPackage = canRemoveBoth || objectPackageTypes.none {
+            references.isReferencedOutside(it, objectPackageTypes)
+        }
+
+        val removedRestoreSources = buildSet {
+            if (canRemovePairip) addAll(pairipTypes)
+            if (canRemoveObjectPackage) addAll(objectPackageTypes)
+        }
+        val removableHolders = if (canRemovePairip && canRemoveObjectPackage) {
+            references.removableSubset(dedicatedHolders, removedRestoreSources)
+        } else {
+            emptySet()
+        }
+
+        val typesToRemove = LinkedHashSet<String>()
+        if (canRemovePairip) typesToRemove += pairipTypes
+        if (canRemoveObjectPackage) typesToRemove += objectPackageTypes
+        typesToRemove += removableHolders
+
         constCandidates.removeAll {
-            isReferencedOutside(it, typesToRemove, includePairipClasses = true)
+            it in typesToRemove || references.isReferencedOutside(it, typesToRemove)
         }
 
         val removed = removeClasses(typesToRemove)

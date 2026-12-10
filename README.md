@@ -111,7 +111,7 @@ https://github.com/sjshb57/Pairip-Patches
 
 - **识别**:从已还原的方法体出发,扫调用点的 `invoke-static` 目标——名字带数字或字母数字混合后缀、定义在本 app、且桩体是纯转发结构(唯一一条真实 `invoke` + 可选 `move-result` + `return`)三者皆满足才认定为桩
 - **内联**:把调用点的 `invoke-static {寄存器}, 桩` 还原成桩里那条真实调用 `invoke-XXX {同一寄存器}, 真实目标`,**寄存器完全不动**
-- 处理限定范围内的调用点后,仅删除没有剩余直接方法引用的桩方法
+- 处理限定范围内的调用点后,仅删除没有剩余静态 DEX 方法引用的桩方法
 - **限定范围**:仅处理上一补丁还原过的主类(依赖 `Restore extracted methods`),正常类一律不碰
 
 </details>

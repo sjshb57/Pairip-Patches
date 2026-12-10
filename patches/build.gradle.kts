@@ -30,6 +30,7 @@ patches {
 val patchListGeneratorClasspath = configurations.create("patchListGeneratorClasspath")
 
 dependencies {
+    testImplementation(kotlin("test-junit"))
     compileOnly(libs.gson)
     patchListGeneratorClasspath(libs.gson)
 
