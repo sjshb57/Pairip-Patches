@@ -19,8 +19,8 @@ patches {
         description = "Restores obfuscated and code-extracted apps (pairip deobfuscation, method inlining, and more)"
         source = "git@github.com:sjshb57/pairip-patches.git"
         author = "sjshb57"
-        contact = "na"
-        website = "na"
+        contact = "https://github.com/sjshb57/Pairip-Patches/issues"
+        website = "https://github.com/sjshb57/Pairip-Patches"
         license = "GPLv3"
     }
 }
