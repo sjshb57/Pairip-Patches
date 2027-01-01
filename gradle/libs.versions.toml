@@ -4,7 +4,7 @@ morphe-patcher = "2.9.0"
 smali = "a68ae1212f"
 gson = "2.15.0"
 animalsniffer = "2.0.1"
-gummy-bears = "0.16.0"
+gummy-bears = "0.17.0"
 
 [libraries]
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
