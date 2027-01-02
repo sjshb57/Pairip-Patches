@@ -1,3 +1,9 @@
+## [1.12.4-dev.1](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.3...v1.12.4-dev.1) (2026-12-13)
+
+### 🚀 Updated App Support
+
+* 同步上游模板及 Patcher 2.9.0 ([5c90fed](https://github.com/sjshb57/Pairip-Patches/commit/5c90fedbf0bde8751dd94d4104770e4f3195e3e7))
+
 ## [1.12.3](https://github.com/sjshb57/Pairip-Patches/compare/v1.12.2...v1.12.3) (2026-12-10)
 
 ### 🔧 Improvements
